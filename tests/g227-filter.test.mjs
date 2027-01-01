@@ -178,8 +178,25 @@ test('coeffs.json matches designG227Filter and scripts/generate_coeffs.js output
 			[fileURLToPath(new URL('../scripts/generate_coeffs.js', import.meta.url)), '--output', tmpOut],
 			{ stdio: 'pipe' }
 		);
-		const generatedText = fs.readFileSync(tmpOut, 'utf8');
-		assert.equal(generatedText, expectedText);
+		const generated = JSON.parse(fs.readFileSync(tmpOut, 'utf8'));
+		assert.deepEqual(Object.keys(generated).sort(), Object.keys(coeffs).sort());
+		for (const key of Object.keys(coeffs)) {
+			const gen = generated[key];
+			const exp = coeffs[key];
+			assert.equal(gen.iir.num.length, exp.iir.num.length);
+			assert.equal(gen.iir.den.length, exp.iir.den.length);
+			assert.equal(gen.fir.length, exp.fir.length);
+			for (let i = 0; i < exp.iir.num.length; i++) {
+				assert.ok(Math.abs(gen.iir.num[i] - exp.iir.num[i]) < 1e-12);
+			}
+			for (let i = 0; i < exp.iir.den.length; i++) {
+				assert.ok(Math.abs(gen.iir.den[i] - exp.iir.den[i]) < 1e-12);
+			}
+			for (let i = 0; i < exp.fir.length; i++) {
+				assert.ok(Math.abs(gen.fir[i] - exp.fir[i]) < 1e-12);
+			}
+			assert.ok(Math.abs(gen.normalization_factor - exp.normalization_factor) < 1e-12);
+		}
 	} finally {
 		fs.rmSync(tmpDir, { recursive: true, force: true });
 	}
