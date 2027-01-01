@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """
-FIR係数最適化分析ツール
-異なる係数長さでFIRフィルタを設計し、性能を評価・比較
+【アーカイブ】FIR係数最適化分析ツール
+初期設計検討時に異なる係数長さでFIRフィルタを設計・比較した際のスクリプト。
+※旧設計式（np.concatenate + DC正規化 `fir / np.sum(fir)`）のままのため、
+  現行の g227-filter.js のエネルギーマッチング正規化とは一致しません。
+
 複数サンプルレート（44100Hz, 48000Hz）対応
 """
 
 import json
 import os
+import subprocess
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -148,11 +152,21 @@ def evaluate_performance(fir_coeffs, iir_filters, sr):
 
 
 def load_current_coefficients(sr):
-    """現在の係数を読み込み"""
+    """現在の係数を読み込み（coeffs.json が無ければ generate_coeffs.js --stdout から取得）"""
 
     try:
-        with open(COEFFS_PATH, 'r') as f:
-            coeffs = json.load(f)
+        if os.path.exists(COEFFS_PATH):
+            with open(COEFFS_PATH, 'r') as f:
+                coeffs = json.load(f)
+        else:
+            gen_script = os.path.join(SCRIPT_DIR, 'generate_coeffs.js')
+            proc = subprocess.run(
+                ['node', gen_script, '--stdout'],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            coeffs = json.loads(proc.stdout)
 
         sr_key = str(sr)
         if sr_key not in coeffs:
@@ -163,8 +177,8 @@ def load_current_coefficients(sr):
         current_length = len(current_fir)
 
         return current_fir, current_length
-    except FileNotFoundError:
-        print(f"警告: {COEFFS_PATH} が見つかりません")
+    except (FileNotFoundError, subprocess.CalledProcessError) as e:
+        print(f"警告: 係数の読み込みに失敗しました: {e}")
         return None, None
 
 

@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
 """
-coeffs.json の検証スクリプト
+フィルタ係数の検証スクリプト
 生成されたフィルタ係数が ITU-T G.227 理論特性に対してどの程度の誤差があるかを評価
 
 使用方法:
-  通常モード（グラフ出力）: python verify_coeffs.py
-  テストモード（CI用）:     python verify_coeffs.py --test
+  通常モード（グラフ出力）:
+    python verify_coeffs.py
+  テストモード（CI用、パイプ）:
+    node scripts/generate_coeffs.js --stdout | python verify_coeffs.py --test --input -
+  ファイル指定:
+    python verify_coeffs.py --test --input path/to/coeffs.json
+
+--input を省略した場合は ../coeffs.json が存在すればそれを読み込み、
+無ければ `node scripts/generate_coeffs.js --stdout` を実行して取得する。
 """
 
 import argparse
 import json
 import os
+import subprocess
 import sys
 
 import numpy as np
@@ -18,8 +26,27 @@ from scipy import signal
 
 # スクリプトのディレクトリを基準にパスを解決
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-COEFFS_PATH = os.path.join(SCRIPT_DIR, '..', 'coeffs.json')
+DEFAULT_COEFFS_PATH = os.path.join(SCRIPT_DIR, '..', 'coeffs.json')
+GENERATE_COEFFS_SCRIPT = os.path.join(SCRIPT_DIR, 'generate_coeffs.js')
 OUTPUT_PATH = os.path.join(SCRIPT_DIR, 'verification_result.png')
+
+
+def load_coeffs(input_path=None):
+    if input_path == '-':
+        return json.load(sys.stdin)
+    if input_path is not None:
+        with open(input_path, 'r') as f:
+            return json.load(f)
+    if os.path.exists(DEFAULT_COEFFS_PATH):
+        with open(DEFAULT_COEFFS_PATH, 'r') as f:
+            return json.load(f)
+    proc = subprocess.run(
+        ['node', GENERATE_COEFFS_SCRIPT, '--stdout'],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return json.loads(proc.stdout)
 
 # RMSE 基準値 (dB) - README記載値にマージンを加えた値
 THRESHOLDS = {
@@ -175,13 +202,14 @@ def run_report(coeffs):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Verify coeffs.json against ITU-T G.227')
+    parser = argparse.ArgumentParser(description='Verify G.227 filter coefficients against ITU-T G.227')
     parser.add_argument('--test', action='store_true',
                         help='Run in test mode (exit 1 if thresholds exceeded)')
+    parser.add_argument('--input', default=None,
+                        help='Input JSON path ("-" for stdin; omit to use coeffs.json or run generate_coeffs.js --stdout)')
     args = parser.parse_args()
 
-    with open(COEFFS_PATH, 'r') as f:
-        coeffs = json.load(f)
+    coeffs = load_coeffs(args.input)
 
     if args.test:
         sys.exit(run_test(coeffs))

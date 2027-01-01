@@ -31,9 +31,18 @@ test.describe('疑似音声発生器', () => {
   });
 
   test('ページが正常に読み込まれる', async ({ page }) => {
+    const externalRequests: string[] = [];
+    page.on('request', (req) => {
+      const url = new URL(req.url());
+      if (url.origin !== 'http://localhost:8227') {
+        externalRequests.push(req.url());
+      }
+    });
+    await page.reload();
     await expect(page).toHaveTitle(/ITU-T G.227/);
     await expect(page.locator('.toggle-btn')).toBeVisible();
     await expect(page.locator('.toggle-btn')).toHaveText('Start');
+    expect(externalRequests).toEqual([]);
   });
 
   test('Start/Stopボタンのトグル', async ({ page }) => {
@@ -215,6 +224,22 @@ test.describe('疑似音声発生器', () => {
     await expect(btn).not.toHaveClass(/active/);
   });
 
+  test('AudioWorklet 未対応時に起動エラーバナーが表示され未処理例外が出ないこと', async ({ page }) => {
+    await page.addInitScript(() => {
+      const Orig = window.AudioContext;
+      window.AudioContext = class extends Orig {
+        get audioWorklet() {
+          return undefined as unknown as AudioWorklet;
+        }
+      };
+    });
+    await page.goto('/');
+    await page.locator('.toggle-btn').click();
+    await expect(page.locator('.start-error')).toBeVisible();
+    await expect(page.locator('.start-error')).toContainText('AudioWorklet');
+    await expect(page.locator('.toggle-btn')).toHaveText('Start');
+  });
+
   test.describe('音響特性の検証 (RMSレベル)', () => {
     test.beforeEach(async ({ page }) => {
       // 全てのテストで音声をスタートさせる
@@ -268,6 +293,25 @@ test.describe('疑似音声発生器', () => {
       await expect(rateValue).toHaveText('0.00000');
       await waitAudioStable(page, 0.3);
       await expect(page.locator('.clip-warning')).toBeHidden();
+    });
+
+    test('実効ゲイン表示 (+10dB・クランプ) とヘッドルーム事前警告が動作すること', async ({ page }) => {
+      const rateValue = page.locator('.data-label', { hasText: /^rate:$/ }).locator('+ .data-value');
+      const headroom = page.locator('.headroom-warning');
+
+      await page.locator('input[value="pseudoAudio"]').check();
+      await page.locator('#gainValue').fill('-20');
+      await expect(rateValue).toHaveText('0.10000 (-20.0 dB)');
+      await expect(headroom).toBeHidden();
+
+      await page.locator('#offset10dB').check();
+      await expect(rateValue).toHaveText('0.31623 (-10.0 dB / +10dB含む)');
+      await expect(headroom).toBeVisible();
+      await expect(headroom).toContainText('-15 dB 超');
+
+      await page.locator('#offset10dB').uncheck();
+      await page.locator('#gainValue').fill('5');
+      await expect(rateValue).toHaveText('1.00000 (0.0 dB)');
     });
 
     test('サンプルレート・動的フィルタ情報・Peak dBFS・クレストファクタが表示されること', async ({ page }) => {
@@ -560,6 +604,29 @@ test.describe('疑似音声発生器', () => {
     expect(buf.subarray(8, 12).toString('ascii')).toBe('WAVE');
     expect(buf.readUInt32LE(24)).toBe(48000);
     expect(buf.readUInt16LE(34)).toBe(24);
+    await expect(page.locator('.wav-export-status')).toBeVisible();
+  });
+
+  test('ブラウザUIから32-bit float WAVファイルをダウンロードできること', async ({ page }) => {
+    const fs = await import('node:fs');
+    await page.locator('.wav-export-section summary').click();
+    await page.locator('#wavSampleRate').selectOption('48000');
+    await page.locator('#wavDurationSec').fill('1');
+    await page.locator('#wavBitDepth').selectOption('32');
+
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('.wav-export-btn').click(),
+    ]);
+
+    expect(download.suggestedFilename()).toBe('pseudoAudio_48000Hz_1s_32bit-float.wav');
+    const filePath = await download.path();
+    expect(filePath).toBeTruthy();
+    const buf = fs.readFileSync(filePath!);
+    expect(buf.length).toBe(44 + 48000 * 4);
+    expect(buf.readUInt16LE(20)).toBe(3);
+    expect(buf.readUInt32LE(24)).toBe(48000);
+    expect(buf.readUInt16LE(34)).toBe(32);
     await expect(page.locator('.wav-export-status')).toBeVisible();
   });
 

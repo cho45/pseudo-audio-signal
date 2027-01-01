@@ -17,8 +17,8 @@ WebAudio で音声を生成しています。白色雑音を生成するため�
 - **スペクトラム表示**: 20Hz〜20kHz 対数スケール、DPR 対応、対数ビンパワー集約（`1/24 oct` / `1/12 oct` / ピクセル幅 / 生 FFT）、線形パワー時間平均（Welch 的平均）トレース、電話音声帯域の網掛け、ITU-T G.227 理論曲線と ±2dB 許容帯のオーバーレイ、ピークホールド・時間平均リセット（`R` キー対応）
 - **測定器向け表示・保護**: RMS / Peak の dBFS 表示、クレストファクタ（dB）表示、クリッピング警告（ピーク ≥ 1.0 / 0 dBFS 超過）
 - **基準電圧校正（任意）**: 基準ゲインと実測電圧（mVrms）を入力すると推定出力電圧を併記（`localStorage` に保存）
-- **WAVファイル書き出し**: ブラウザ UI または CLI（`npm run generate:wav`）から 16/24-bit モノラル PCM WAV を生成
-- **PWA オフライン対応**: Service Worker + Web App Manifest によりキャッシュ後はオフラインで動作（Vue 3 CDN は SRI 検証付き）
+- **WAVファイル書き出し**: ブラウザ UI（Web Worker による非同期生成・進捗／キャンセル対応）または CLI（`npm run generate:wav`）からチャンク／ストリーム処理で 16/24-bit モノラル PCM（16-bit は TPDF ディザ付き）および 32-bit IEEE float WAV を生成
+- **PWA オフライン対応**: Service Worker + Web App Manifest に加え、Vue 3 本番ビルドを `vendor/` にローカル同梱し外部 CDN 依存ゼロで動作
 
 ## 測定器としての使用方法
 
@@ -70,23 +70,11 @@ AudioWorklet   filter.sos       filter.fir   filter.normalizationFactor
 
 実行時は [g227-filter.js](./g227-filter.js) の `designG227Filter(audioContext.sampleRate)` によって、44.1k / 48k / 88.2k / 96k / 192kHz など任意のサンプルレートに対応する係数をその場で算出します。
 
-リポジトリ内の `coeffs.json` は検証・参照用に `44100Hz` / `48000Hz` の出力を保持しています：
+`coeffs.json` はリポジトリには含めず、必要に応じて [scripts/generate_coeffs.js](./scripts/generate_coeffs.js) で生成します（`npm run generate:coeffs` または `--stdout`）。CI では以下のようにパイプで直接 `scripts/verify_coeffs.py --test --input -` に渡して理論特性との誤差を検証しています：
 
-```json
-{
-  "44100": {
-    "sos": [
-      { "num": [...], "den": [...] },
-      { "num": [...], "den": [...] }
-    ],
-    "fir": [...],
-    "normalization_factor": 6.697701437634263
-  },
-  "48000": { ... }
-}
+```bash
+node scripts/generate_coeffs.js --stdout | uv run --python 3.12 --with numpy --with scipy scripts/verify_coeffs.py --test --input -
 ```
-
-`coeffs.json` の再生成は [scripts/generate_coeffs.js](./scripts/generate_coeffs.js) で行います（`node scripts/generate_coeffs.js` または `npm run generate:coeffs`）。CI ではこのスクリプトの出力が `coeffs.json` と一致することと、`scripts/verify_coeffs.py --test` による理論特性との誤差検証を実行しています。
 
 ### WebAudio API実装
 
@@ -122,7 +110,7 @@ npm run test:unit
 # 全テスト (ユニットテスト + Playwright E2E / OfflineAudioContext 検証)
 npm test
 
-# coeffs.json の再生成
+# coeffs.json のローカル生成（必要な場合のみ / gitignore 対象）
 npm run generate:coeffs
 
 # WAV ファイルの生成 (例: 48kHz / 60秒 / -20dB / 24bit)

@@ -18,15 +18,12 @@ jobs:
         with:
           node-version: lts/*
 
-      - name: Generate coefficients with JS
-        run: node scripts/generate_coeffs.js
-
       - name: Install uv
         uses: astral-sh/setup-uv@v4
 
-      - name: Run coefficient verification test
+      - name: Generate and verify coefficients
         run: |
-          uv run --python 3.12 --with numpy --with scipy scripts/verify_coeffs.py --test
+          node scripts/generate_coeffs.js --stdout | uv run --python 3.12 --with numpy --with scipy scripts/verify_coeffs.py --test --input -
 
   test-app:
     name: Playwright Tests

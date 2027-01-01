@@ -6,20 +6,36 @@ G.227理論特性と実装（IIR+FIR）の帯域別総パワーを比較し、
 測定器スペックとして重要なパワー誤差を定量評価する。
 """
 
+import argparse
 import json
 import os
+import subprocess
+import sys
 import numpy as np
 from scipy import signal, integrate
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 COEFFS_PATH = os.path.join(SCRIPT_DIR, '..', 'coeffs.json')
+GENERATE_COEFFS_SCRIPT = os.path.join(SCRIPT_DIR, 'generate_coeffs.js')
 
 
-def load_coeffs(sr):
-    """係数ファイルを読み込む"""
-    with open(COEFFS_PATH, 'r') as f:
-        coeffs = json.load(f)
-    return coeffs[str(sr)]
+def load_all_coeffs(input_path=None):
+    """係数 JSON を読み込む（'-' は stdin、省略時は coeffs.json が無ければ JS 生成を実行）"""
+    if input_path == '-':
+        return json.load(sys.stdin)
+    if input_path is not None:
+        with open(input_path, 'r') as f:
+            return json.load(f)
+    if os.path.exists(COEFFS_PATH):
+        with open(COEFFS_PATH, 'r') as f:
+            return json.load(f)
+    proc = subprocess.run(
+        ['node', GENERATE_COEFFS_SCRIPT, '--stdout'],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return json.loads(proc.stdout)
 
 
 def calc_g227_response(f):
@@ -69,6 +85,13 @@ def calc_band_power(H, f, f_start, f_end):
 
 
 def main():
+    parser = argparse.ArgumentParser(description='Evaluate band-limited total power error for ITU-T G.227 filter')
+    parser.add_argument('--input', default=None,
+                        help='Input JSON path ("-" for stdin; omit to use coeffs.json or run generate_coeffs.js --stdout)')
+    args = parser.parse_args()
+
+    all_coeffs = load_all_coeffs(args.input)
+
     # 評価するサンプルレート
     sample_rates = [44100, 48000]
 
@@ -88,8 +111,8 @@ def main():
         print(f"サンプルレート: {sr} Hz")
         print("-"*80)
 
-        # 係数読み込み
-        coeffs = load_coeffs(sr)
+        # 係数取得
+        coeffs = all_coeffs[str(sr)]
 
         # 十分細かい周波数点を生成（Nyquist周波数まで）
         N_points = 2**16  # 65536点

@@ -13,7 +13,6 @@ import {
 	calcCrestFactorDb,
 	calcCalibratedVoltageMv,
 } from "./measurement-utils.js";
-import { generateSignalSamples, encodeWav } from "./wav-generator.js";
 import {
 	dbToLinearPower,
 	buildSpectrumBuckets,
@@ -45,6 +44,7 @@ const appOptions = {
 			waveType: "pseudoAudio",
 			offset10dB: false, // F3E, F1E, G1E のときは 正弦波に対して +10dB の音声入力が必要
 			isStarted: false,
+			startError: '',
 			customFreq: 1000, // カスタム正弦波の周波数
 			isClipping: false,
 			sampleRate: null,
@@ -78,6 +78,9 @@ const appOptions = {
 			const ctx = new AudioContext();
 			this.audioContext = ctx;
 			try {
+				if (!ctx.audioWorklet) {
+					throw new Error('AudioWorklet が利用できません（HTTPS または localhost 環境で開いてください）');
+				}
 				await NoiseNode.addModule(ctx);
 
 				const sr = ctx.sampleRate;
@@ -398,6 +401,7 @@ const appOptions = {
 
 		start: async function () {
 			this.isStarted = true;
+			this.startError = '';
 			if (this._stopTimerId !== null) {
 				clearTimeout(this._stopTimerId);
 				this._stopTimerId = null;
@@ -425,6 +429,7 @@ const appOptions = {
 				this.startDrawing();
 			} catch (err) {
 				this.isStarted = false;
+				this.startError = err?.message || String(err);
 				throw err;
 			}
 		},
@@ -516,7 +521,7 @@ const appOptions = {
 			}
 		},
 
-		exportWav: async function () {
+		exportWav: function () {
 			if (this.isExportingWav) return;
 			const gainDb = parseFiniteNumber(this.gainValue);
 			if (gainDb === null) {
@@ -529,41 +534,71 @@ const appOptions = {
 			const sampleRate = this.wavSampleRate;
 			const bitDepth = this.wavBitDepth;
 			const customFreqRaw = parseFiniteNumber(this.customFreq);
-			const customFreq = customFreqRaw !== null ? Math.max(20, Math.min(20000, customFreqRaw)) : 1000;
+			const maxFreq = Math.min(20000, sampleRate / 2);
+			const customFreq = customFreqRaw !== null ? Math.max(20, Math.min(maxFreq, customFreqRaw)) : 1000;
+			const bitLabel = bitDepth === 32 ? '32bit-float' : `${bitDepth}bit`;
+			const filename = `${this.waveType}_${sampleRate}Hz_${durationSec}s_${bitLabel}.wav`;
 
 			this.isExportingWav = true;
-			this.wavExportStatus = 'WAVファイルを生成中...';
-			try {
-				await new Promise((resolve) => setTimeout(resolve, 0));
-				const result = generateSignalSamples({
-					waveType: this.waveType,
-					sampleRate,
-					durationSec,
-					gainDb: clampedGainDb,
-					offset10dB: this.offset10dB,
-					customFreq,
-				});
-				const wavBytes = encodeWav(result.samples, result.sampleRate, { bitDepth });
-				const filename = `${this.waveType}_${result.sampleRate}Hz_${durationSec}s_${bitDepth}bit.wav`;
-				const blob = new Blob([wavBytes], { type: 'audio/wav' });
-				const url = URL.createObjectURL(blob);
-				const a = document.createElement('a');
-				a.href = url;
-				a.download = filename;
-				document.body.appendChild(a);
-				a.click();
-				document.body.removeChild(a);
-				setTimeout(() => URL.revokeObjectURL(url), 1000);
+			this.wavExportStatus = 'WAVファイルを生成中... (0%)';
 
-				const clipNote = result.clippedSamples > 0
-					? ` / 警告: ${result.clippedSamples}サンプルがクリップ`
-					: '';
-				this.wavExportStatus = `${filename} を書き出しました (RMS: ${formatDbfs(result.rms)} dBFS, Peak: ${formatDbfs(result.peak)} dBFS${clipNote})`;
-			} catch (err) {
-				this.wavExportStatus = `エラー: ${err.message}`;
-			} finally {
+			const worker = new Worker(new URL('./wav-worker.js', import.meta.url), { type: 'module' });
+			this._wavWorker = worker;
+			const cleanup = () => {
+				if (this._wavWorker === worker) {
+					this._wavWorker = null;
+				}
+				worker.terminate();
 				this.isExportingWav = false;
-			}
+			};
+
+			worker.addEventListener('message', (event) => {
+				const msg = event.data;
+				if (msg.type === 'progress') {
+					this.wavExportStatus = `WAVファイルを生成中... (${Math.round(msg.progress * 100)}%)`;
+				} else if (msg.type === 'done') {
+					cleanup();
+					const blob = new Blob([msg.buffer], { type: 'audio/wav' });
+					const url = URL.createObjectURL(blob);
+					const a = document.createElement('a');
+					a.href = url;
+					a.download = filename;
+					document.body.appendChild(a);
+					a.click();
+					document.body.removeChild(a);
+					setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+					const clipNote = msg.clippedSamples > 0
+						? ` / 警告: ${msg.clippedSamples}サンプルがクリップ`
+						: '';
+					this.wavExportStatus = `${filename} を書き出しました (RMS: ${formatDbfs(msg.rms)} dBFS, Peak: ${formatDbfs(msg.peak)} dBFS${clipNote})`;
+				} else if (msg.type === 'error') {
+					cleanup();
+					this.wavExportStatus = `エラー: ${msg.message}`;
+				}
+			});
+			worker.addEventListener('error', (err) => {
+				cleanup();
+				this.wavExportStatus = `エラー: ${err.message || 'WAV生成Workerでエラーが発生しました'}`;
+			});
+
+			worker.postMessage({
+				waveType: this.waveType,
+				sampleRate,
+				durationSec,
+				gainDb: clampedGainDb,
+				offset10dB: this.offset10dB,
+				customFreq,
+				bitDepth,
+			});
+		},
+
+		cancelWavExport: function () {
+			if (!this._wavWorker) return;
+			this._wavWorker.terminate();
+			this._wavWorker = null;
+			this.isExportingWav = false;
+			this.wavExportStatus = 'WAV生成をキャンセルしました';
 		},
 
 		startDrawing: function () {
@@ -749,7 +784,9 @@ const appOptions = {
 					break;
 				case "sineCustom": {
 					const freq = parseFiniteNumber(this.customFreq);
-					const clampedFreq = freq !== null ? Math.max(20, Math.min(20000, freq)) : 1000;
+					const clampedFreq = freq !== null
+						? Math.max(20, Math.min(20000, this.audioContext.sampleRate / 2, freq))
+						: 1000;
 					setParamSmooth(this.oscillatorNode.frequency, clampedFreq, now, tau);
 					oscGain = Math.sqrt(2);
 					break;
@@ -773,7 +810,9 @@ const appOptions = {
 			if (this.isStarted) {
 				this.stop();
 			} else {
-				this.start();
+				this.start().catch((err) => {
+					this.startError = err?.message || String(err);
+				});
 			}
 		},
 
@@ -853,14 +892,35 @@ const appOptions = {
 	},
 
 	computed: {
-		gainValueRate: function () {
+		clampedGainDb: function () {
 			const v = parseFiniteNumber(this.gainValue);
-			if (v === null) return 0;
-			const clamped = Math.max(-100, Math.min(0, v));
-			return Math.pow(10, clamped / 20);
+			if (v === null) return null;
+			return Math.max(-100, Math.min(0, v));
+		},
+		effectiveGainDb: function () {
+			if (this.clampedGainDb === null) return null;
+			return this.clampedGainDb + (this.offset10dB ? 10 : 0);
+		},
+		gainValueRate: function () {
+			if (this.clampedGainDb === null) return 0;
+			return Math.pow(10, this.clampedGainDb / 20);
 		},
 		effectiveGainRate: function () {
 			return this.gainValueRate * (this.offset10dB ? Math.pow(10, 10 / 20) : 1);
+		},
+		maxCustomFreq: function () {
+			return Math.min(20000, this.sampleRate ? Math.floor(this.sampleRate / 2) : 20000);
+		},
+		headroomWarning: function () {
+			if (this.effectiveGainDb === null) return '';
+			if (this.waveType === 'pseudoAudio' || this.waveType === 'whitenoise') {
+				if (this.effectiveGainDb > -15) {
+					return `実効ゲインが ${this.effectiveGainDb.toFixed(1)} dB です。ガウス雑音はピークが高いため -15 dB 超ではクリッピングのおそれがあります`;
+				}
+			} else if (this.effectiveGainDb > -3.01) {
+				return `実効ゲインが ${this.effectiveGainDb.toFixed(1)} dB です。正弦波は -3 dB 超でピークが 0 dBFS を超えてクリップします`;
+			}
+			return '';
 		},
 		rmsDbfs: function () {
 			return formatDbfs(this.rmsMovingAvg);
@@ -915,6 +975,7 @@ const appOptions = {
 		this._canvasDpr = 1;
 		this._resizeObserver = null;
 		this._onWindowResize = null;
+		this._wavWorker = null;
 
 		this.syncCanvasSize();
 		const handleResize = () => {
@@ -1003,6 +1064,10 @@ const appOptions = {
 		if (this._stopTimerId !== null) {
 			clearTimeout(this._stopTimerId);
 			this._stopTimerId = null;
+		}
+		if (this._wavWorker) {
+			this._wavWorker.terminate();
+			this._wavWorker = null;
 		}
 		if (this.audioContext) {
 			this.audioContext.close();

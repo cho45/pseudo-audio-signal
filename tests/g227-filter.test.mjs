@@ -195,58 +195,41 @@ test('SOS keeps float32 quantization error minimal at 192kHz and balances inter-
 	}
 });
 
-test('coeffs.json matches designG227Filter and scripts/generate_coeffs.js output', () => {
-	const coeffsPath = new URL('../coeffs.json', import.meta.url);
-	const expectedText = fs.readFileSync(coeffsPath, 'utf8');
-	const coeffs = JSON.parse(expectedText);
+test('scripts/generate_coeffs.js --stdout and --output match designG227Filter', () => {
+	const scriptPath = fileURLToPath(new URL('../scripts/generate_coeffs.js', import.meta.url));
+	const stdoutText = execFileSync(process.execPath, [scriptPath, '--stdout'], { encoding: 'utf8' });
+	const fromStdout = JSON.parse(stdoutText);
 
-	for (const sr of [44100, 48000]) {
-		const res = designG227Filter(sr);
-		const ref = coeffs[String(sr)];
-		assert.equal(ref.sos.length, res.sos.length);
-		for (let s = 0; s < res.sos.length; s++) {
-			for (let i = 0; i < 3; i++) {
-				assert.ok(Math.abs(res.sos[s].num[i] - ref.sos[s].num[i]) < 1e-12);
-				assert.ok(Math.abs(res.sos[s].den[i] - ref.sos[s].den[i]) < 1e-12);
+	const assertMatchesDesign = (coeffs) => {
+		assert.deepEqual(Object.keys(coeffs).sort(), ['44100', '48000']);
+		for (const sr of [44100, 48000]) {
+			const res = designG227Filter(sr);
+			const ref = coeffs[String(sr)];
+			assert.equal(ref.sos.length, res.sos.length);
+			for (let s = 0; s < res.sos.length; s++) {
+				assert.equal(ref.sos[s].num.length, 3);
+				assert.equal(ref.sos[s].den.length, 3);
+				for (let i = 0; i < 3; i++) {
+					assert.ok(Math.abs(res.sos[s].num[i] - ref.sos[s].num[i]) < 1e-12);
+					assert.ok(Math.abs(res.sos[s].den[i] - ref.sos[s].den[i]) < 1e-12);
+				}
 			}
+			assert.equal(ref.fir.length, res.fir.length);
+			for (let i = 0; i < res.fir.length; i++) {
+				assert.ok(Math.abs(res.fir[i] - ref.fir[i]) < 1e-12);
+			}
+			assert.ok(Math.abs(res.normalizationFactor - ref.normalization_factor) < 1e-12);
 		}
-		assert.equal(ref.fir.length, res.fir.length);
-		for (let i = 0; i < res.fir.length; i++) {
-			assert.ok(Math.abs(res.fir[i] - ref.fir[i]) < 1e-12);
-		}
-		assert.ok(Math.abs(res.normalizationFactor - ref.normalization_factor) < 1e-12);
-	}
+	};
+
+	assertMatchesDesign(fromStdout);
 
 	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'g227-coeffs-'));
 	const tmpOut = path.join(tmpDir, 'coeffs.json');
 	try {
-		execFileSync(
-			process.execPath,
-			[fileURLToPath(new URL('../scripts/generate_coeffs.js', import.meta.url)), '--output', tmpOut],
-			{ stdio: 'pipe' }
-		);
-		const generated = JSON.parse(fs.readFileSync(tmpOut, 'utf8'));
-		assert.deepEqual(Object.keys(generated).sort(), Object.keys(coeffs).sort());
-		for (const key of Object.keys(coeffs)) {
-			const gen = generated[key];
-			const exp = coeffs[key];
-			assert.equal(gen.sos.length, exp.sos.length);
-			assert.equal(gen.fir.length, exp.fir.length);
-			for (let s = 0; s < exp.sos.length; s++) {
-				assert.equal(gen.sos[s].num.length, exp.sos[s].num.length);
-				assert.equal(gen.sos[s].den.length, exp.sos[s].den.length);
-				for (let i = 0; i < exp.sos[s].num.length; i++) {
-					assert.ok(Math.abs(gen.sos[s].num[i] - exp.sos[s].num[i]) < 1e-12);
-				}
-				for (let i = 0; i < exp.sos[s].den.length; i++) {
-					assert.ok(Math.abs(gen.sos[s].den[i] - exp.sos[s].den[i]) < 1e-12);
-				}
-			}
-			for (let i = 0; i < exp.fir.length; i++) {
-				assert.ok(Math.abs(gen.fir[i] - exp.fir[i]) < 1e-12);
-			}
-			assert.ok(Math.abs(gen.normalization_factor - exp.normalization_factor) < 1e-12);
-		}
+		execFileSync(process.execPath, [scriptPath, '--output', tmpOut], { stdio: 'pipe' });
+		const fromFile = JSON.parse(fs.readFileSync(tmpOut, 'utf8'));
+		assertMatchesDesign(fromFile);
 	} finally {
 		fs.rmSync(tmpDir, { recursive: true, force: true });
 	}
