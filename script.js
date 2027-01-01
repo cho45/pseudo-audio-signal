@@ -1,13 +1,21 @@
 import { createApp } from 'https://cdn.jsdelivr.net/npm/vue@3.5.17/dist/vue.esm-browser.js';
 import { NoiseNode } from "./noise-node.js";
+import {
+	SPECTRUM_F_MIN,
+	SPECTRUM_F_MAX,
+	designG227Filter,
+	freqToX,
+	calcAnalyserG227ExpectedDb,
+} from "./g227-filter.js";
+import {
+	parseFiniteNumber,
+	formatDbfs,
+	calcCrestFactorDb,
+	calcCalibratedVoltageMv,
+} from "./measurement-utils.js";
 
 const TEXT_INPUT_TYPES = new Set(['number', 'text', 'search', 'email', 'url', 'tel', 'password']);
-
-function parseFiniteNumber(value) {
-	if (value === '' || value === null || value === undefined) return null;
-	const n = Number(value);
-	return Number.isFinite(n) ? n : null;
-}
+const STORAGE_KEY_CAL = 'pseudo-audio-signal:calibration';
 
 function setParamSmooth(param, value, now, tau = 0.005) {
 	if (typeof param.cancelAndHoldAtTime === 'function') {
@@ -33,8 +41,10 @@ const appOptions = {
 			customFreq: 1000, // カスタム正弦波の周波数
 			isClipping: false,
 			sampleRate: null,
-			coeffSampleRate: null,
-			sampleRateMismatch: false,
+			filterInfo: '',
+			lowSampleRateWarning: false,
+			calRefGainDb: -20,
+			calRefVoltageMv: '',
 		};
 	},
 
@@ -53,59 +63,47 @@ const appOptions = {
 			const ctx = new AudioContext();
 			this.audioContext = ctx;
 			try {
-				const [, allCoeffs] = await Promise.all([
-					NoiseNode.addModule(ctx),
-					this.coeffsPromise,
-				]);
+				await NoiseNode.addModule(ctx);
 
-				this.oscillatorNode = this.audioContext.createOscillator();
+				const sr = ctx.sampleRate;
+				const filter = designG227Filter(sr);
+				this.normalizationFactor = filter.normalizationFactor;
+				this.sampleRate = sr;
+				this.filterInfo = `4次IIR + ${filter.firLength}tap FIR (動的生成)`;
+				this.lowSampleRateWarning = sr < 20000;
+
+				console.log(`Designed G.227 filter for ${sr}Hz (norm: ${filter.normalizationFactor.toFixed(5)})`);
+
+				this.oscillatorNode = ctx.createOscillator();
 				this.oscillatorNode.type = "sine";
 				this.oscillatorNode.frequency.value = 1000;
 				this.oscillatorNode.start();
-				this.oscillatorGain = this.audioContext.createGain();
+				this.oscillatorGain = ctx.createGain();
 				this.oscillatorGain.gain.value = 0;
 
-				this.noiseNode = new NoiseNode(this.audioContext, {});
-				this.pseudoAudioGain = this.audioContext.createGain();
+				this.noiseNode = new NoiseNode(ctx, {});
+				this.pseudoAudioGain = ctx.createGain();
 				this.pseudoAudioGain.gain.value = 0;
 
-				this.whitenoiseGain = this.audioContext.createGain();
+				this.whitenoiseGain = ctx.createGain();
 				this.whitenoiseGain.gain.value = 0;
 
-				const sr = this.audioContext.sampleRate;
-				// 最も近いサンプリングレートの係数を選択
-				const availableSrs = Object.keys(allCoeffs).map(Number);
-				const targetSr = availableSrs.reduce((prev, curr) =>
-					Math.abs(curr - sr) < Math.abs(prev - sr) ? curr : prev
-				);
-				const { iir: iir1, fir: firCoeffs, normalization_factor } = allCoeffs[targetSr];
-				this.normalizationFactor = normalization_factor;
-				this.sampleRate = sr;
-				this.coeffSampleRate = targetSr;
-				this.sampleRateMismatch = (targetSr !== sr);
+				this.iirFilterNode1 = ctx.createIIRFilter(filter.iir.num, filter.iir.den);
 
-				if (this.sampleRateMismatch) {
-					console.warn(`Sample rate mismatch: actual ${sr}Hz, using coefficients for ${targetSr}Hz`);
-				} else {
-					console.log(`Using coefficients for ${targetSr}Hz (Actual SR: ${sr}Hz)`);
-				}
-
-				this.iirFilterNode1 = this.audioContext.createIIRFilter(iir1.num, iir1.den);
-
-				const firBuffer = this.audioContext.createBuffer(1, firCoeffs.length, sr);
+				const firBuffer = ctx.createBuffer(1, filter.fir.length, sr);
 				const firData = firBuffer.getChannelData(0);
-				for (let i = 0, len = firCoeffs.length; i < len; i++) {
-					firData[i] = firCoeffs[i];
+				for (let i = 0, len = filter.fir.length; i < len; i++) {
+					firData[i] = filter.fir[i];
 				}
 
-				this.firFilterNode = this.audioContext.createConvolver();
+				this.firFilterNode = ctx.createConvolver();
 				this.firFilterNode.normalize = false;
 				this.firFilterNode.buffer = firBuffer;
 
-				this.offset10dBGain = this.audioContext.createGain();
+				this.offset10dBGain = ctx.createGain();
 				this.offset10dBGain.gain.value = 1;
 
-				this.outGain = this.audioContext.createGain();
+				this.outGain = ctx.createGain();
 				this.outGain.gain.value = 0;
 
 				[
@@ -131,11 +129,11 @@ const appOptions = {
 				[
 					this.outGain,
 					this.offset10dBGain,
-					this.audioContext.destination
+					ctx.destination
 				].reduce((r, i) => (r.connect(i), i));
 
-				this.analyser = this.audioContext.createAnalyser();
-				this.analyser.maxDecibels = -20;
+				this.analyser = ctx.createAnalyser();
+				this.analyser.maxDecibels = 0;
 				this.analyser.minDecibels = -120;
 				this.analyser.fftSize = 2 ** 13;
 				this.offset10dBGain.connect(this.analyser);
@@ -143,38 +141,23 @@ const appOptions = {
 				const binCount = this.analyser.frequencyBinCount;
 				this._freqData = new Float32Array(binCount);
 				this._timeData = new Float32Array(this.analyser.fftSize);
-				const range = this.analyser.minDecibels - this.analyser.maxDecibels; // -100
-				this._freqMax = Math.log(sr / 2);
-				this._freqLog = new Float32Array(binCount);
-				for (let i = 0; i < binCount; i++) {
-					this._freqLog[i] = i === 0 ? -Infinity : Math.log(sr / this.analyser.fftSize * i);
-				}
 
 				const gridCanvas = this.$refs.spectrumGrid;
-				const gridCtx = gridCanvas.getContext('2d');
-				gridCtx.clearRect(0, 0, gridCanvas.width, gridCanvas.height);
-				gridCtx.strokeStyle = "#cccccc";
-				gridCtx.fillStyle = "#cccccc";
-				gridCtx.font = "20px sans-serif";
-				gridCtx.textBaseline = "top";
-				gridCtx.beginPath();
-				for (const f of [33, 50, 100, 500, 1000, 5000, 10000]) {
-					const freq = Math.log(f);
-					const x = freq / this._freqMax * gridCanvas.width;
-					gridCtx.moveTo(x, 0);
-					gridCtx.lineTo(x, gridCanvas.height);
-					gridCtx.fillText(`${f}`, x + 2, 0);
+				this._spectrumFMin = SPECTRUM_F_MIN;
+				this._spectrumFMax = Math.min(SPECTRUM_F_MAX, sr / 2);
+				this._binFreqs = new Float32Array(binCount);
+				this._binX = new Float32Array(binCount);
+				for (let i = 0; i < binCount; i++) {
+					const f = (sr / this.analyser.fftSize) * i;
+					this._binFreqs[i] = f;
+					if (f >= this._spectrumFMin && f <= this._spectrumFMax) {
+						this._binX[i] = freqToX(f, gridCanvas.width, this._spectrumFMin, this._spectrumFMax);
+					} else {
+						this._binX[i] = NaN;
+					}
 				}
-				gridCtx.stroke();
 
-				gridCtx.beginPath();
-				for (const dB of [-10, -20, -30, -40, -50, -60, -70, -80, -90, -100]) {
-					const y = (dB - this.analyser.maxDecibels) / range;
-					gridCtx.moveTo(0, gridCanvas.height * y);
-					gridCtx.lineTo(gridCanvas.width, gridCanvas.height * y);
-					gridCtx.fillText(`${dB} dB`, 0, gridCanvas.height * y);
-				}
-				gridCtx.stroke();
+				this.drawGrid();
 			} catch (err) {
 				if (this.audioContext === ctx) {
 					this.audioContext = null;
@@ -182,6 +165,161 @@ const appOptions = {
 				ctx.close().catch(() => {});
 				throw err;
 			}
+		},
+
+		drawGrid: function () {
+			if (!this.audioContext || !this.analyser || !this.$refs.spectrumGrid) return;
+			const gridCanvas = this.$refs.spectrumGrid;
+			const ctx = gridCanvas.getContext('2d');
+			const width = gridCanvas.width;
+			const height = gridCanvas.height;
+			const fMin = this._spectrumFMin;
+			const fMax = this._spectrumFMax;
+			const maxDb = this.analyser.maxDecibels;
+			const minDb = this.analyser.minDecibels;
+			const range = minDb - maxDb; // -120
+
+			const dbToY = (db) => ((db - maxDb) / range) * height;
+
+			ctx.clearRect(0, 0, width, height);
+
+			// 電話音声帯域 (300Hz - 3.4kHz) の薄い網掛け
+			const telLow = Math.max(300, fMin);
+			const telHigh = Math.min(3400, fMax);
+			if (telHigh > telLow) {
+				const x1 = freqToX(telLow, width, fMin, fMax);
+				const x2 = freqToX(telHigh, width, fMin, fMax);
+				ctx.fillStyle = "rgba(25, 118, 210, 0.05)";
+				ctx.fillRect(x1, 0, x2 - x1, height);
+			}
+
+			// 縦グリッド線（対数周波数 20Hz - 20kHz）
+			ctx.strokeStyle = "#cccccc";
+			ctx.fillStyle = "#666666";
+			ctx.lineWidth = 1;
+			ctx.font = "20px sans-serif";
+			ctx.textBaseline = "top";
+			ctx.beginPath();
+			for (const f of [33, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]) {
+				if (f < fMin || f > fMax) continue;
+				const x = freqToX(f, width, fMin, fMax);
+				ctx.moveTo(x, 0);
+				ctx.lineTo(x, height);
+				const label = f >= 1000 ? `${f / 1000}k` : `${f}`;
+				const textOffset = f === fMax ? -34 : 4;
+				ctx.fillText(label, x + textOffset, 4);
+			}
+			ctx.stroke();
+
+			// 横グリッド線（dBFS）
+			ctx.beginPath();
+			for (const dB of [-10, -20, -30, -40, -50, -60, -70, -80, -90, -100, -110]) {
+				if (dB > maxDb || dB < minDb) continue;
+				const y = dbToY(dB);
+				ctx.moveTo(0, y);
+				ctx.lineTo(width, y);
+				ctx.fillText(`${dB} dB`, 6, y + 2);
+			}
+			ctx.stroke();
+
+			// ITU-T G.227 理論曲線と ±2dB 許容帯オーバーレイ
+			const showTheory = this.waveType === 'pseudoAudio' && this.effectiveGainRate > 0;
+			if (showTheory) {
+				const bandMin = Math.max(50, fMin);
+				const bandMax = Math.min(10000, fMax);
+				const bandSteps = 200;
+
+				if (bandMax > bandMin) {
+					ctx.fillStyle = "rgba(25, 118, 210, 0.14)";
+					ctx.beginPath();
+					for (let s = 0; s <= bandSteps; s++) {
+						const f = bandMin * Math.pow(bandMax / bandMin, s / bandSteps);
+						const x = freqToX(f, width, fMin, fMax);
+						const db = calcAnalyserG227ExpectedDb(
+							f,
+							this.normalizationFactor,
+							this.effectiveGainRate,
+							this.analyser.fftSize
+						);
+						const y = dbToY(db + 2);
+						if (s === 0) ctx.moveTo(x, y);
+						else ctx.lineTo(x, y);
+					}
+					for (let s = bandSteps; s >= 0; s--) {
+						const f = bandMin * Math.pow(bandMax / bandMin, s / bandSteps);
+						const x = freqToX(f, width, fMin, fMax);
+						const db = calcAnalyserG227ExpectedDb(
+							f,
+							this.normalizationFactor,
+							this.effectiveGainRate,
+							this.analyser.fftSize
+						);
+						const y = dbToY(db - 2);
+						ctx.lineTo(x, y);
+					}
+					ctx.closePath();
+					ctx.fill();
+				}
+
+				const curveSteps = 240;
+				ctx.save();
+				ctx.strokeStyle = "#1976d2";
+				ctx.lineWidth = 2.5;
+				ctx.setLineDash([8, 6]);
+				ctx.beginPath();
+				for (let s = 0; s <= curveSteps; s++) {
+					const f = fMin * Math.pow(fMax / fMin, s / curveSteps);
+					const x = freqToX(f, width, fMin, fMax);
+					const db = calcAnalyserG227ExpectedDb(
+						f,
+						this.normalizationFactor,
+						this.effectiveGainRate,
+						this.analyser.fftSize
+					);
+					const y = dbToY(db);
+					if (s === 0) ctx.moveTo(x, y);
+					else ctx.lineTo(x, y);
+				}
+				ctx.stroke();
+				ctx.setLineDash([]);
+				ctx.restore();
+			}
+
+			// 凡例（右上）
+			const legendItems = [
+				{ label: '実測', color: '#000000', dashed: false },
+				{ label: 'Peak Hold', color: 'rgba(255, 0, 0, 0.5)', dashed: false },
+			];
+			if (showTheory) {
+				legendItems.push({ label: 'G.227理論値 (±2dB)', color: '#1976d2', dashed: true });
+			}
+			const boxW = showTheory ? 275 : 170;
+			const boxH = legendItems.length * 28 + 16;
+			const boxX = width - boxW - 14;
+			const boxY = 32;
+			ctx.fillStyle = "rgba(255, 255, 255, 0.82)";
+			ctx.fillRect(boxX, boxY, boxW, boxH);
+			ctx.strokeStyle = "rgba(0, 0, 0, 0.12)";
+			ctx.lineWidth = 1;
+			ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+			ctx.font = "19px sans-serif";
+			ctx.textBaseline = "middle";
+			legendItems.forEach((item, idx) => {
+				const ly = boxY + 22 + idx * 28;
+				ctx.save();
+				ctx.strokeStyle = item.color;
+				ctx.lineWidth = 3;
+				if (item.dashed) ctx.setLineDash([6, 4]);
+				ctx.beginPath();
+				ctx.moveTo(boxX + 12, ly);
+				ctx.lineTo(boxX + 44, ly);
+				ctx.stroke();
+				ctx.setLineDash([]);
+				ctx.restore();
+				ctx.fillStyle = "#333333";
+				ctx.fillText(item.label, boxX + 54, ly);
+			});
 		},
 
 		start: async function () {
@@ -209,6 +347,7 @@ const appOptions = {
 				}
 				this.resetMeasurements();
 				this.applySetting();
+				this.drawGrid();
 				this.startDrawing();
 			} catch (err) {
 				this.isStarted = false;
@@ -249,16 +388,65 @@ const appOptions = {
 			this.isClipping = false;
 		},
 
+		resetPeakHold: function () {
+			this._peakHoldData = null;
+		},
+
+		clearCalibration: function () {
+			this.calRefGainDb = -20;
+			this.calRefVoltageMv = '';
+			try {
+				localStorage.removeItem(STORAGE_KEY_CAL);
+			} catch {
+				// Ignore storage errors (e.g. private browsing)
+			}
+		},
+
+		saveCalibration: function () {
+			try {
+				if (this.isCalibrated) {
+					localStorage.setItem(
+						STORAGE_KEY_CAL,
+						JSON.stringify({
+							refGainDb: this.calRefGainDb,
+							refVoltageMv: this.calRefVoltageMv,
+						})
+					);
+				} else {
+					localStorage.removeItem(STORAGE_KEY_CAL);
+				}
+			} catch {
+				// Ignore storage errors
+			}
+		},
+
 		startDrawing: function () {
 			if (this._rafId !== null) return;
 			const canvas = this.$refs.spectrum;
 			const ctx = canvas.getContext('2d');
 			const binCount = this.analyser.frequencyBinCount;
 			const range = this.analyser.minDecibels - this.analyser.maxDecibels;
-			const freqMax = this._freqMax;
-			const freqLog = this._freqLog;
+			const binX = this._binX;
 			const freqData = this._freqData;
 			const timeData = this._timeData;
+
+			const drawTrace = (values, strokeStyle) => {
+				ctx.beginPath();
+				ctx.strokeStyle = strokeStyle;
+				let started = false;
+				for (let i = 1; i < binCount; i++) {
+					const x = binX[i];
+					if (Number.isNaN(x)) continue;
+					const y = ((values[i] - this.analyser.maxDecibels) / range) * canvas.height;
+					if (!started) {
+						ctx.moveTo(x, y);
+						started = true;
+					} else {
+						ctx.lineTo(x, y);
+					}
+				}
+				ctx.stroke();
+			};
 
 			const draw = () => {
 				if (!this.isStarted) {
@@ -281,33 +469,8 @@ const appOptions = {
 
 				ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-				// ピークホールドの描画 (i=0のDCビンはMath.log(0)=-Infinityのためスキップ)
-				ctx.beginPath();
-				ctx.strokeStyle = "rgba(255, 0, 0, 0.3)";
-				for (let i = 1; i < binCount; i++) {
-					const x = freqLog[i] / freqMax * canvas.width;
-					const y = (this._peakHoldData[i] - this.analyser.maxDecibels) / range;
-					if (i === 1) {
-						ctx.moveTo(x, canvas.height * y);
-					} else {
-						ctx.lineTo(x, canvas.height * y);
-					}
-				}
-				ctx.stroke();
-
-				// 現在のスペクトラムの描画
-				ctx.beginPath();
-				ctx.strokeStyle = "#000000";
-				for (let i = 1; i < binCount; i++) {
-					const x = freqLog[i] / freqMax * canvas.width;
-					const y = (freqData[i] - this.analyser.maxDecibels) / range;
-					if (i === 1) {
-						ctx.moveTo(x, canvas.height * y);
-					} else {
-						ctx.lineTo(x, canvas.height * y);
-					}
-				}
-				ctx.stroke();
+				drawTrace(this._peakHoldData, "rgba(255, 0, 0, 0.35)");
+				drawTrace(freqData, "#000000");
 
 				// 時間領域データによる計測
 				this.analyser.getFloatTimeDomainData(timeData);
@@ -462,6 +625,11 @@ const appOptions = {
 				'Digit5': () => this.waveType = 'sineCustom',
 				'KeyO': () => this.offset10dB = !this.offset10dB,
 				'Equal': () => this.offset10dB = !this.offset10dB, // + key (without shift)
+				'KeyR': () => {
+					if (this.isStarted) {
+						this.resetPeakHold();
+					}
+				},
 				'KeyF': () => {
 					if (this.waveType === 'sineCustom') {
 						const freqInput = document.getElementById('customFreq');
@@ -485,9 +653,33 @@ const appOptions = {
 			const clamped = Math.max(-100, Math.min(0, v));
 			return Math.pow(10, clamped / 20);
 		},
+		effectiveGainRate: function () {
+			return this.gainValueRate * (this.offset10dB ? Math.pow(10, 10 / 20) : 1);
+		},
 		rmsDbfs: function () {
-			return this.rmsMovingAvg > 0 ? (20 * Math.log10(this.rmsMovingAvg)).toFixed(2) : '-∞';
-		}
+			return formatDbfs(this.rmsMovingAvg);
+		},
+		peakDbfs: function () {
+			return formatDbfs(this.peak);
+		},
+		crestFactorDisplay: function () {
+			const cf = calcCrestFactorDb(this.peak, this.rmsMovingAvg);
+			return cf !== null ? `${cf.toFixed(2)} dB` : '---';
+		},
+		isCalibrated: function () {
+			return calcCalibratedVoltageMv(1, this.calRefGainDb, this.calRefVoltageMv) !== null;
+		},
+		measuredVoltageDisplay: function () {
+			if (!this.isCalibrated) return '---';
+			if (!this.isStarted) return '0.00 mVrms';
+			const v = calcCalibratedVoltageMv(this.rmsMovingAvg, this.calRefGainDb, this.calRefVoltageMv);
+			return v !== null ? `${v.toFixed(2)} mVrms` : '---';
+		},
+		targetVoltageDisplay: function () {
+			if (!this.isCalibrated) return '---';
+			const v = calcCalibratedVoltageMv(this.effectiveGainRate, this.calRefGainDb, this.calRefVoltageMv);
+			return v !== null ? `${v.toFixed(2)} mVrms` : '---';
+		},
 	},
 
 	mounted() {
@@ -499,14 +691,27 @@ const appOptions = {
 		this._peakHoldData = null;
 		this._freqData = null;
 		this._timeData = null;
-		this._freqLog = null;
-		this._freqMax = 0;
+		this._binFreqs = null;
+		this._binX = null;
+		this._spectrumFMin = SPECTRUM_F_MIN;
+		this._spectrumFMax = SPECTRUM_F_MAX;
 		this._clipHoldUntil = 0;
 
-		this.coeffsPromise = fetch('./coeffs.json').then((res) => {
-			if (!res.ok) throw new Error(`Failed to load coeffs.json: ${res.status}`);
-			return res.json();
-		});
+		// 保存された校正値を復元
+		try {
+			const saved = localStorage.getItem(STORAGE_KEY_CAL);
+			if (saved) {
+				const parsed = JSON.parse(saved);
+				const g = parseFiniteNumber(parsed?.refGainDb);
+				const v = parseFiniteNumber(parsed?.refVoltageMv);
+				if (g !== null && v !== null && v > 0) {
+					this.calRefGainDb = g;
+					this.calRefVoltageMv = v;
+				}
+			}
+		} catch {
+			// Ignore malformed or inaccessible storage
+		}
 
 		// キーボードイベントリスナーの追加
 		document.addEventListener('keydown', this.handleKeyDown);
@@ -514,16 +719,19 @@ const appOptions = {
 		this.$watch('gainValue', () => {
 			this.resetMeasurements();
 			this.applySetting();
+			this.drawGrid();
 		});
 
 		this.$watch('waveType', () => {
 			this.resetMeasurements();
 			this.applySetting();
+			this.drawGrid();
 		});
 
 		this.$watch('offset10dB', () => {
 			this.resetMeasurements();
 			this.applySetting();
+			this.drawGrid();
 		});
 
 		this.$watch('customFreq', () => {
@@ -532,6 +740,9 @@ const appOptions = {
 				this.applySetting();
 			}
 		});
+
+		this.$watch('calRefGainDb', () => this.saveCalibration());
+		this.$watch('calRefVoltageMv', () => this.saveCalibration());
 	},
 
 	unmounted() {

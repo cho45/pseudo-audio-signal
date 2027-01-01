@@ -274,5 +274,166 @@ test.describe('疑似音声発生器', () => {
       await waitAudioStable(page, 0.3);
       await expect(page.locator('.clip-warning')).toBeHidden();
     });
+
+    test('サンプルレート・動的フィルタ情報・Peak dBFS・クレストファクタが表示されること', async ({ page }) => {
+      const srValue = page.locator('.data-label', { hasText: /^sampleRate:$/ }).locator('+ .data-value');
+      const filterValue = page.locator('.data-label', { hasText: /^filter:$/ }).locator('+ .data-value');
+      const peakValue = page.locator('.data-label', { hasText: /^peak:$/ }).locator('+ .data-value');
+      const crestValue = page.locator('.data-label', { hasText: /^crest:$/ }).locator('+ .data-value');
+
+      await page.locator('input[value="sine1000Hz"]').check();
+      await waitAudioStable(page, 3);
+
+      await expect(srValue).toHaveText(/^\d+ Hz$/);
+      await expect(filterValue).toContainText('4次IIR + 97tap FIR');
+      await expect(peakValue).toContainText('dBFS');
+
+      const sineCrestText = await crestValue.textContent();
+      const sineCrest = parseFloat(sineCrestText?.match(/([\d.]+)\s*dB/)?.[1] ?? '0');
+      expect(sineCrest).toBeGreaterThan(2.8);
+      expect(sineCrest).toBeLessThan(3.2);
+
+      await page.locator('input[value="pseudoAudio"]').check();
+      await waitAudioStable(page, 3);
+
+      const noiseCrestText = await crestValue.textContent();
+      const noiseCrest = parseFloat(noiseCrestText?.match(/([\d.]+)\s*dB/)?.[1] ?? '0');
+      expect(noiseCrest).toBeGreaterThan(6);
+    });
+
+    test('ピークホールドリセットボタンとRキーショートカットが動作すること', async ({ page }) => {
+      const resetBtn = page.locator('.peak-reset-btn');
+      await expect(resetBtn).toBeEnabled();
+      await resetBtn.click();
+
+      await page.keyboard.press('KeyR');
+      await page.keyboard.press('Control+KeyR');
+      await expect(page.locator('.toggle-btn')).toHaveText('Stop');
+    });
+
+    test('スペクトラムグリッドとG.227理論曲線オーバーレイが描画・更新されること', async ({ page }) => {
+      await waitAudioStable(page, 0.3);
+
+      const pseudoInfo = await page.evaluate(() => {
+        const canvases = document.querySelectorAll('canvas');
+        const grid = canvases[0];
+        const ctx = grid.getContext('2d')!;
+        const img = ctx.getImageData(0, 0, grid.width, grid.height).data;
+        let nonZero = 0;
+        for (let i = 3; i < img.length; i += 16) {
+          if (img[i] > 0) nonZero++;
+        }
+        return { nonZero, dataUrl: grid.toDataURL() };
+      });
+      expect(pseudoInfo.nonZero).toBeGreaterThan(1000);
+
+      await page.locator('input[value="sine1000Hz"]').check();
+      await waitAudioStable(page, 0.2);
+
+      const sineDataUrl = await page.evaluate(() => {
+        const grid = document.querySelectorAll('canvas')[0];
+        return grid.toDataURL();
+      });
+      expect(sineDataUrl).not.toBe(pseudoInfo.dataUrl);
+    });
+
+    test('基準電圧校正機能が動作しクリアできること', async ({ page }) => {
+      await page.locator('.calibration-section summary').click();
+      await page.locator('#calRefGainDb').fill('-20');
+      await page.locator('#calRefVoltageMv').fill('100');
+
+      await page.locator('input[value="sine1000Hz"]').check();
+      await waitAudioStable(page, 3);
+
+      const rmsVoltage = page.locator('.rms-voltage');
+      await expect(rmsVoltage).toBeVisible();
+      const v1Text = await rmsVoltage.textContent();
+      const v1 = parseFloat(v1Text?.match(/([\d.]+)\s*mVrms/)?.[1] ?? '0');
+      expect(v1).toBeGreaterThan(95);
+      expect(v1).toBeLessThan(105);
+
+      await page.locator('#offset10dB').check();
+      await waitAudioStable(page, 3);
+
+      const v2Text = await rmsVoltage.textContent();
+      const v2 = parseFloat(v2Text?.match(/([\d.]+)\s*mVrms/)?.[1] ?? '0');
+      expect(v2).toBeGreaterThan(300);
+      expect(v2).toBeLessThan(335);
+
+      await page.locator('.cal-clear-btn').click();
+      await expect(rmsVoltage).toBeHidden();
+    });
+  });
+
+  test('ピークホールドリセットボタンは停止中に無効であること', async ({ page }) => {
+    await expect(page.locator('.peak-reset-btn')).toBeDisabled();
+  });
+
+  test.describe('OfflineAudioContext によるブラウザ実フィルタ特性検証', () => {
+    for (const sr of [44100, 48000, 96000]) {
+      test(`${sr}Hz で G.227 理論特性と正規化エネルギーが一致すること`, async ({ page }) => {
+        const result = await page.evaluate(async (sampleRate) => {
+          const { designG227Filter, evalG227Gain } = await import('/g227-filter.js');
+          const filter = designG227Filter(sampleRate);
+          const length = 4096;
+          const offline = new OfflineAudioContext(1, length, sampleRate);
+
+          const impulse = offline.createBuffer(1, length, sampleRate);
+          impulse.getChannelData(0)[0] = 1.0;
+
+          const src = offline.createBufferSource();
+          src.buffer = impulse;
+
+          const iir = offline.createIIRFilter(filter.iir.num, filter.iir.den);
+
+          const firBuf = offline.createBuffer(1, filter.fir.length, sampleRate);
+          const firCh = firBuf.getChannelData(0);
+          for (let i = 0; i < filter.fir.length; i++) {
+            firCh[i] = filter.fir[i];
+          }
+          const conv = offline.createConvolver();
+          conv.normalize = false;
+          conv.buffer = firBuf;
+
+          src.connect(iir);
+          iir.connect(conv);
+          conv.connect(offline.destination);
+          src.start(0);
+
+          const rendered = await offline.startRendering();
+          const samples = rendered.getChannelData(0);
+
+          let energy = 0;
+          for (let i = 0; i < samples.length; i++) {
+            energy += samples[i] * samples[i];
+          }
+
+          const freqs = [50, 100, 300, 600, 1000, 2000, 3400, 5000, 10000];
+          const errors = freqs.map((f) => {
+            const w = (2 * Math.PI * f) / sampleRate;
+            let re = 0;
+            let im = 0;
+            for (let n = 0; n < samples.length; n++) {
+              re += samples[n] * Math.cos(-w * n);
+              im += samples[n] * Math.sin(-w * n);
+            }
+            const actualMag = Math.hypot(re, im);
+            const theoryMag = evalG227Gain(f);
+            return { freq: f, errDb: 20 * Math.log10(actualMag / theoryMag) };
+          });
+
+          return {
+            normalizedEnergy: energy * filter.normalizationFactor * filter.normalizationFactor,
+            errors,
+          };
+        }, sr);
+
+        expect(result.normalizedEnergy).toBeGreaterThan(0.99);
+        expect(result.normalizedEnergy).toBeLessThan(1.01);
+        for (const { freq, errDb } of result.errors) {
+          expect(Math.abs(errDb), `sr=${sr}Hz freq=${freq}Hz err=${errDb.toFixed(4)}dB`).toBeLessThan(0.05);
+        }
+      });
+    }
   });
 });
