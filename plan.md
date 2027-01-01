@@ -8,24 +8,24 @@
 
 低コストかつ効果の高い修正・整理項目。
 
-- [ ] **起動エラーの UI 通知 (`script.js`)**
+- [x] **起動エラーの UI 通知 (`script.js`)**
   - `toggleStartStop()` が `async` な `this.start()` を `catch` せずに呼んでいるため、非 HTTPS 環境（`audioWorklet` 未対応）やデバイス初期化失敗時に UI 上に何も表示されず `UnhandledPromiseRejection` になる問題を修正する
   - 例外を捕捉し、画面上の警告バナーに原因を表示する
 - [ ] **Vue 3 の本番ビルド化・外部通信ゼロ化 (`index.html` / `sw.js`)**
   - 開発ビルド `vue.esm-browser.js`（未圧縮・約 520 KB）から本番ビルド `vue.esm-browser.prod.js`（約 130 KB）へ切り替える
   - もしくは `vendor/` にローカル同梱し、Google Fonts もシステムフォント + `font-variant-numeric: tabular-nums` に置き換えることで、閉域ラボ環境でも初回から完全オフライン動作させ、`sw.js` での外部 CDN 取得失敗時にローカル資産プリキャッシュまで失敗するリスクと SRI ハッシュの二重管理を解消する
-- [ ] **ノイズ系クリッピング目安の見直しと事前警告 (`index.html` / `script.js`)**
+- [x] **ノイズ系クリッピング目安の見直しと事前警告 (`index.html` / `script.js`)**
   - ガウス雑音は 48 kHz で 0.3 秒に 1 回 $4\sigma$（+12 dB）、60 秒で $5.45\sigma$（+14.7 dB）に達するため、安全目安を `-12 dB` 超から **`-15 dB` 以下**（60 秒基準）へ改定する
   - `+10 dB` オフセット込みの実効ゲインに対する事前ヘッドルーム警告を追加する
-- [ ] **`sineCustom` 周波数上限のナイキスト連動 (`script.js` / `wav-generator.js`)**
+- [x] **`sineCustom` 周波数上限のナイキスト連動 (`script.js` / `wav-generator.js`)**
   - 周波数クランプ上限を `20000 Hz` 固定から `Math.min(20000, sampleRate / 2)` に変更し、`sampleRate < 40000`（例: 32 kHz）環境でのエイリアシング（折り返し）を防止する
-- [ ] **実効ゲイン表示の整合 (`index.html` / `script.js`)**
+- [x] **実効ゲイン表示の整合 (`index.html` / `script.js`)**
   - `+10 dB` オフセット ON 時や範囲外入力時にも、`gainValueRate` ではなく実際に適用される `effectiveGainRate`（実効 dB / 倍率）を UI 上に明示表示し、入力値・読み上げ値との食い違いを解消する
-- [ ] **不要リソース参照・フォント指定の整理 (`index.html`)**
+- [x] **不要リソース参照・フォント指定の整理 (`index.html`)**
   - 存在しない `/favicon.ico` へのリンク（毎回 404）を削除する
   - Google Fonts URL に含まれていない `'Roboto Mono'` の指定を整理する
-- [ ] **`analyser.smoothingTimeConstant` の明示設定 (`script.js`)**
-  - `calcAnalyserG227ExpectedDb()` の前提である `smoothingTimeConstant = 0.8` を明示設定し、ブラウザ既定値への暗黙依存を排除する
+- [x] **`analyser.smoothingTimeConstant` の明示設定 (`script.js`)**
+  - Welch 平均導入時に `smoothingTimeConstant = 0` を明示設定済み（ブラウザ既定値への暗黙依存なし）
 - [x] **CI 検証と旧スクリプトの整合 (`.github/workflows/ci.yml` / `scripts/`)**
   - `coeffs.json` と二重実装の `scripts/generate_coeffs.py` をリポジトリから削除し、`.gitignore` へ追加
   - `scripts/generate_coeffs.js --stdout` → `scripts/verify_coeffs.py --test --input -` のパイプ連携に変更（`verify_coeffs.py` / `calculate_power_error.py` も `coeffs.json` 不在時に自動で JS 生成を実行）

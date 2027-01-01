@@ -44,6 +44,7 @@ const appOptions = {
 			waveType: "pseudoAudio",
 			offset10dB: false, // F3E, F1E, G1E のときは 正弦波に対して +10dB の音声入力が必要
 			isStarted: false,
+			startError: '',
 			customFreq: 1000, // カスタム正弦波の周波数
 			isClipping: false,
 			sampleRate: null,
@@ -77,6 +78,9 @@ const appOptions = {
 			const ctx = new AudioContext();
 			this.audioContext = ctx;
 			try {
+				if (!ctx.audioWorklet) {
+					throw new Error('AudioWorklet が利用できません（HTTPS または localhost 環境で開いてください）');
+				}
 				await NoiseNode.addModule(ctx);
 
 				const sr = ctx.sampleRate;
@@ -397,6 +401,7 @@ const appOptions = {
 
 		start: async function () {
 			this.isStarted = true;
+			this.startError = '';
 			if (this._stopTimerId !== null) {
 				clearTimeout(this._stopTimerId);
 				this._stopTimerId = null;
@@ -424,6 +429,7 @@ const appOptions = {
 				this.startDrawing();
 			} catch (err) {
 				this.isStarted = false;
+				this.startError = err?.message || String(err);
 				throw err;
 			}
 		},
@@ -778,7 +784,9 @@ const appOptions = {
 					break;
 				case "sineCustom": {
 					const freq = parseFiniteNumber(this.customFreq);
-					const clampedFreq = freq !== null ? Math.max(20, Math.min(20000, freq)) : 1000;
+					const clampedFreq = freq !== null
+						? Math.max(20, Math.min(20000, this.audioContext.sampleRate / 2, freq))
+						: 1000;
 					setParamSmooth(this.oscillatorNode.frequency, clampedFreq, now, tau);
 					oscGain = Math.sqrt(2);
 					break;
@@ -802,7 +810,9 @@ const appOptions = {
 			if (this.isStarted) {
 				this.stop();
 			} else {
-				this.start();
+				this.start().catch((err) => {
+					this.startError = err?.message || String(err);
+				});
 			}
 		},
 
@@ -882,14 +892,35 @@ const appOptions = {
 	},
 
 	computed: {
-		gainValueRate: function () {
+		clampedGainDb: function () {
 			const v = parseFiniteNumber(this.gainValue);
-			if (v === null) return 0;
-			const clamped = Math.max(-100, Math.min(0, v));
-			return Math.pow(10, clamped / 20);
+			if (v === null) return null;
+			return Math.max(-100, Math.min(0, v));
+		},
+		effectiveGainDb: function () {
+			if (this.clampedGainDb === null) return null;
+			return this.clampedGainDb + (this.offset10dB ? 10 : 0);
+		},
+		gainValueRate: function () {
+			if (this.clampedGainDb === null) return 0;
+			return Math.pow(10, this.clampedGainDb / 20);
 		},
 		effectiveGainRate: function () {
 			return this.gainValueRate * (this.offset10dB ? Math.pow(10, 10 / 20) : 1);
+		},
+		maxCustomFreq: function () {
+			return Math.min(20000, this.sampleRate ? Math.floor(this.sampleRate / 2) : 20000);
+		},
+		headroomWarning: function () {
+			if (this.effectiveGainDb === null) return '';
+			if (this.waveType === 'pseudoAudio' || this.waveType === 'whitenoise') {
+				if (this.effectiveGainDb > -15) {
+					return `実効ゲインが ${this.effectiveGainDb.toFixed(1)} dB です。ガウス雑音はピークが高いため -15 dB 超ではクリッピングのおそれがあります`;
+				}
+			} else if (this.effectiveGainDb > -3.01) {
+				return `実効ゲインが ${this.effectiveGainDb.toFixed(1)} dB です。正弦波は -3 dB 超でピークが 0 dBFS を超えてクリップします`;
+			}
+			return '';
 		},
 		rmsDbfs: function () {
 			return formatDbfs(this.rmsMovingAvg);

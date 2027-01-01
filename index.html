@@ -21,8 +21,6 @@
 		}
 		</script>
 		<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/vue@3.5.17/dist/vue.esm-browser.js" integrity="sha384-iiMmKVtbXgvvOwmjaZS6v2/rS5xQGBMdLsxKEEvf5MSurYAHThcqnGK8vellmwkO" crossorigin="anonymous"/>
-
-		<link rel="shortcut icon" href="/favicon.ico" type="image/x-icon"/>
 		<style>
 			html, body {
                 background: #f5f7fa;
@@ -106,7 +104,8 @@
                 margin: 1.5em 0 1em 0;
                 font-size: 90%;
                 box-shadow: 0 1px 4px rgba(0,0,0,0.04);
-                font-family: 'Roboto Mono', 'Menlo', 'Consolas', monospace;
+                font-family: 'Menlo', 'Consolas', monospace;
+                font-variant-numeric: tabular-nums;
                 display: grid;
                 grid-template-columns: max-content 1fr;
                 gap: 0.2em 1.5em;
@@ -274,7 +273,7 @@
                 margin: 0.6em 0 0 0;
                 font-size: 0.85em;
                 color: #1976d2;
-                font-family: 'Roboto Mono', 'Menlo', 'Consolas', monospace;
+                font-family: 'Menlo', 'Consolas', monospace;
             }
             .warning-banner {
                 background: #ffebee;
@@ -285,6 +284,11 @@
                 margin: 0.8em 0;
                 font-size: 0.92em;
                 font-weight: 500;
+            }
+            .warning-banner.headroom-warning {
+                background: #fff8e1;
+                color: #e65100;
+                border-color: #ffcc80;
             }
             .data-label {
                 color: #1976d2;
@@ -554,7 +558,7 @@
 									aria-describedby="offset-description">
 								F3E, F1E, G1E 用:+10dB
 							</label>
-							<p id="gain-description" style="margin: 0.5em 0 0 0; font-size: 0.85em; color: #666;">0dBはRMS=1.0基準（マイナス値で減衰）。正弦波は-3dB超、ノイズ系は-12dB超でクリッピング注意</p>
+							<p id="gain-description" style="margin: 0.5em 0 0 0; font-size: 0.85em; color: #666;">0dBはRMS=1.0基準（マイナス値で減衰）。正弦波は-3dB超、ノイズ系は-15dB超でクリッピング注意</p>
 						</div>
 					</div>
 					
@@ -578,9 +582,9 @@
 							</div>
 							<div v-show="waveType === 'sineCustom'" class="custom-freq-input">
 								<label for="customFreq">周波数 (Hz):</label>
-								<input id="customFreq" type="number" min="20" max="20000" step="1" v-model.number="customFreq">
+								<input id="customFreq" type="number" min="20" :max="maxCustomFreq" step="1" v-model.number="customFreq">
 								<span>Hz</span>
-								<span style="font-size: 0.8em; color: #666; margin-left: 0.5rem;">(20-20000Hz)</span>
+								<span style="font-size: 0.8em; color: #666; margin-left: 0.5rem;">(20-{{ maxCustomFreq }}Hz)</span>
 							</div>
 						</fieldset>
 					</div>
@@ -593,11 +597,17 @@
 					{{ isStarted ? '音声出力中' : '音声停止中' }}
 				</div>
 				<div id="gain-status" aria-live="polite" class="sr-only">
-					現在のゲイン: {{ gainValue }} dB
+					現在の実効ゲイン: {{ effectiveGainDb !== null ? effectiveGainDb.toFixed(1) + ' dB' : '無音' }}
 				</div>
 
+				<div v-if="startError" class="warning-banner start-error" role="alert">
+					起動エラー: {{ startError }}
+				</div>
 				<div v-if="lowSampleRateWarning" class="warning-banner sr-warning" role="alert">
 					サンプルレートが低すぎます ({{ sampleRate }}Hz): ITU-T G.227 (50Hz–10kHz) の再現には 20kHz 以上が必要です
+				</div>
+				<div v-if="headroomWarning && !isClipping" class="warning-banner headroom-warning" role="status">
+					{{ headroomWarning }}
 				</div>
 				<div v-if="isClipping" class="warning-banner clip-warning" role="alert">
 					クリッピング検出 (ピーク &ge; 1.0 / 0 dBFS超過): ゲインを下げてください
@@ -611,7 +621,7 @@
 						<span class="data-label">avg:</span> <span class="data-value">{{ avg.toFixed(5) }}</span>
 						<span class="data-label">peak:</span> <span class="data-value">{{ peak.toFixed(5) }} ({{ peakDbfs }} dBFS)</span>
 						<span class="data-label">crest:</span> <span class="data-value">{{ crestFactorDisplay }}</span>
-						<span class="data-label">rate:</span> <span class="data-value">{{ gainValueRate.toFixed(5) }}</span>
+						<span class="data-label">rate:</span> <span class="data-value">{{ effectiveGainRate.toFixed(5) }}<template v-if="effectiveGainDb !== null"> ({{ effectiveGainDb.toFixed(1) }} dB<template v-if="offset10dB"> / +10dB含む</template>)</template></span>
 						<span class="data-label">sampleRate:</span> <span class="data-value">{{ sampleRate ? sampleRate + ' Hz' : '---' }}</span>
 						<span class="data-label">filter:</span> <span class="data-value">{{ filterInfo || '---' }}</span>
 						<template v-if="isCalibrated">
