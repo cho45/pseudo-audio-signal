@@ -100,11 +100,13 @@ $$
 
 - **4次 IIR フィルタ**: `IIRFilterNode` で実装
 - **97タップ FIR フィルタ**: `ConvolverNode` で実装
-- **誤差 RMSE**: 全帯域 0.025 dB / G.227 Fig.2 範囲 0.008 dB / 電話帯域 0.007 dB
+- **誤差 RMSE**:
+  - 44.1kHz: 全帯域 0.024 dB / G.227 Fig.2 範囲 0.003 dB / 電話帯域 0.002 dB
+  - 48kHz: 全帯域 0.021 dB / G.227 Fig.2 範囲 0.002 dB / 電話帯域 0.002 dB
 
 ### 最終出力
 
-この手法を採用し、`scripts/generate_coeffs.py` で複数サンプルレート（44100Hz, 48000Hz）対応の `coeffs.json` を生成している。
+この手法を採用し、[g227-filter.js](../g227-filter.js) でブラウザ実行時に任意サンプルレートのフィルタ係数を動的生成している。検証・参照用の `coeffs.json` は `scripts/generate_coeffs.js`（および互換スクリプト `scripts/generate_coeffs.py`）で生成している。
 
 ---
 
@@ -116,7 +118,6 @@ $$
 | 02-real-fir.ipynb | 対称周波数特性による実数 FIR 設計 |
 | 03-iir-fir.ipynb | 双一次変換 IIR + FIR 補正（採用版） |
 | G.227-curve.png | G.227 周波数特性の参考画像 |
-| calculate_rms_normalization.py | RMS 正規化係数の計算スクリプト |
 
 ## 参考
 

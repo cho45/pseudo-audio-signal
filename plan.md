@@ -65,28 +65,41 @@
   - 実サンプルレート・適用フィルタ情報の常時表示
   - Peak の dBFS 表示とクレストファクタ（dB）の追加
   - 任意の基準電圧校正機能（例: `-20 dBFS = 100 mVrms` を入力すると推定出力電圧 `mVrms` を併記）
+- [x] **検証基盤・スクリプト整合（フェーズ 3 から前倒し完了）**:
+  - `OfflineAudioContext` によるブラウザ実フィルタ周波数特性 E2E テスト（44.1k / 48k / 96kHz）
+  - `scripts/generate_coeffs.js` の作成と CI 連携、`scripts/generate_coeffs.py` / `scripts/verify_coeffs.py` の `include_nyquist=True`・`irfft`・台形則整合
+  - `README.md` / `MEASUREMENT_GUIDE.md` / `scripts/README.md` の最新化
 
 ---
 
-## フェーズ 3: 脱 CDN・オフライン完結・Worklet 統合・テストとスクリプト整理
+## フェーズ 3: 軽整備・オフライン運用・WAV 書き出し
 
-保守性・オフライン運用性・自動検証の決定論性を引き上げる。
+効果 × コスト × リスクで再評価し、3a / 3b / 3c と見送り項目に整理。
 
-- [ ] **外部 CDN 依存の廃止**:
-  - Vue 3 (`cdn.jsdelivr.net`) と Google Fonts 依存を排除し、依存ゼロの Vanilla JS + システムフォント構成へ移行
-  - 60fps 描画ループからのリアクティブ差分コストを排除（数値テキスト更新を 10Hz 程度に間引き）
-  - Service Worker / Web App Manifest を追加して PWA としてオフラインインストール可能にする
-- [ ] **`AudioWorkletProcessor` の独立モジュール化と計測統合**:
-  - `Function.toString()` + `Blob URL` をやめ、厳格な CSP にも対応した独立 ES モジュール化（Marsaglia polar 法による Box-Muller 高速化も検討）
-  - サンプル単位の厳密な True RMS / True Peak / クリッピングサンプル数カウントを Worklet 側で計算
-  - 必要に応じて 2段 Biquad (SOS, Float64) + 97タップ対称 FIR の畳み込みを Worklet に統合し、高サンプルレートでの数値安定性確保と `ConvolverNode` の実装差異排除を図る
-- [ ] **テスト強化と WAV 書き出し**:
-  - `OfflineAudioContext` にインパルスを入力し、FFT でブラウザ実装の G.227 周波数特性を数ミリ秒で決定論的に検証する E2E テストを追加
-  - `waitForTimeout(3000/5000)` を `expect.poll()` に置換してテストを高速・安定化
-  - `OfflineAudioContext` を使った G.227 疑似音声 WAV ファイル書き出し機能の追加
-- [ ] **Python スクリプトとドキュメントの整理**:
-  - 4 スクリプトに重複している G.227 伝達関数の定義を共通モジュールへ集約
-  - `scripts/generate_coeffs.py` の周波数グリッド不整合を解消（`worN=2**15 + 1, include_nyquist=True` + `np.fft.irfft`）
-  - `scripts/fir_optimization_analysis.py` の古い DC ゲイン正規化を最新方式に更新
-  - `scripts/calculate_power_error.py` の `coeffs.json` 相対パス読み込みを `SCRIPT_DIR` 基準に修正
-  - `scripts/verify_coeffs.py` の閾値コメント、`scripts/verification_result.png`、`docs/README.md`（削除済み `calculate_rms_normalization.py` への言及）、`scripts/README.md`（`normalization_factor` 未記載）を最新状態に同期
+### フェーズ 3a: 軽整備・テスト高速化・残存不整合の整理
+
+- [x] **Playwright テスト高速化**: `waitForTimeout(3000/5000)` を `expect.poll()` に置換して実行時間短縮・フレーク低減
+- [x] **`noise-node.js` の独立モジュール化**: `Function.toString()` + `Blob URL` をやめ、`noise-processor.js` として独立 ES モジュール化（CSP 対応・DevTools デバッグ性向上）
+- [x] **`applySetting()` 内の `console.log` 整理**: ゲイン調整のたびに出力される不要ログを削除または整理
+- [x] **`scripts/calculate_power_error.py` のパス修正**: `coeffs.json` の相対パス読み込みを `SCRIPT_DIR` 基準に修正
+- [x] **`docs/README.md` の更新**: 削除済み `calculate_rms_normalization.py` への言及と旧 RMSE 数値を最新状態に同期
+- ※ **維持**: 停止時にスペクトラム canvas の最終フレームが残る挙動は現状のまま維持する
+
+### フェーズ 3b: オフライン運用・PWA（要検討）
+
+Vue 3 は維持する（Vanilla JS 化は見送り）。
+
+- [x] **方針 A（第1候補）**: PWA（Service Worker + Web App Manifest）でオフラインキャッシュ化。Vue 3 は CDN 経由のまま SRI (`sha384-...`) 付き importmap + SW キャッシュでオフライン動作に対応
+- [ ] **方針 B（次点）**: Vue 3 のローカル同梱（+ システムフォント化）で初回・CI 含め外部 CDN 非依存化（必要に応じ PWA と併用）
+
+### フェーズ 3c: 機能拡張
+
+- [x] **G.227 疑似音声 WAV 書き出し機能**:
+  - `g227-filter.js` を利用した共通モジュール `wav-generator.js`、Node.js CLI スクリプト `scripts/generate_wav.js`、ブラウザ UI からの `.wav` ダウンロードの両方に対応
+- [ ] （任意）**メータ専用 `AudioWorklet`**: サンプル単位の厳密な True Peak / Clip Count / True RMS 計測（DSP 本体は触らず出力段に計測用ノードを追加）
+
+### 見送り（対象外）
+
+- **Vanilla JS 化**: 保守スタイルの変更が大きく、E2E も安定しているため見送り
+- **IIR + FIR の DSP 本体の `AudioWorklet` 移植**: ブラウザネイティブ `IIRFilterNode + ConvolverNode` が 44.1k / 48k / 96kHz すべてで `< 0.05 dB` を達成済みのため見送り
+- **Python 4 スクリプトの G.227 式共通モジュール化**: JS (`g227-filter.js` + `scripts/generate_coeffs.js`) が正になったため不要

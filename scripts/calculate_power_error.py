@@ -7,13 +7,17 @@ G.227理論特性と実装（IIR+FIR）の帯域別総パワーを比較し、
 """
 
 import json
+import os
 import numpy as np
 from scipy import signal, integrate
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+COEFFS_PATH = os.path.join(SCRIPT_DIR, '..', 'coeffs.json')
 
 
 def load_coeffs(sr):
     """係数ファイルを読み込む"""
-    with open('coeffs.json', 'r') as f:
+    with open(COEFFS_PATH, 'r') as f:
         coeffs = json.load(f)
     return coeffs[str(sr)]
 

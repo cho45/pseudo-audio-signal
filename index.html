@@ -3,10 +3,24 @@
 	<head>
 		<meta charset="utf-8"/>
 		<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+		<meta name="theme-color" content="#1976d2"/>
 
 		<title>ITU-T G.227準拠 疑似音声発生器</title>
 
+		<link rel="manifest" href="./manifest.webmanifest"/>
+		<link rel="icon" href="./icon.svg" type="image/svg+xml"/>
 		<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:400,500,700,400italic">
+		<script type="importmap">
+		{
+			"imports": {
+				"vue": "https://cdn.jsdelivr.net/npm/vue@3.5.17/dist/vue.esm-browser.js"
+			},
+			"integrity": {
+				"https://cdn.jsdelivr.net/npm/vue@3.5.17/dist/vue.esm-browser.js": "sha384-iiMmKVtbXgvvOwmjaZS6v2/rS5xQGBMdLsxKEEvf5MSurYAHThcqnGK8vellmwkO"
+			}
+		}
+		</script>
+		<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/vue@3.5.17/dist/vue.esm-browser.js" integrity="sha384-iiMmKVtbXgvvOwmjaZS6v2/rS5xQGBMdLsxKEEvf5MSurYAHThcqnGK8vellmwkO" crossorigin="anonymous"/>
 
 		<link rel="shortcut icon" href="/favicon.ico" type="image/x-icon"/>
 		<style>
@@ -188,6 +202,44 @@
                 margin: 0.6em 0 0 0;
                 font-size: 0.85em;
                 color: #666;
+            }
+            .wav-export-section {
+                margin-top: 1.5em;
+                font-size: 0.9em;
+            }
+            .wav-export-panel {
+                margin-top: 0.8em;
+                padding: 1em 1.2em;
+                background: #f9fbfd;
+                border: 1px solid #e3eaf2;
+                border-radius: 8px;
+            }
+            .wav-export-row {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 0.6em 1em;
+            }
+            .wav-export-row label {
+                margin-right: 0;
+                font-size: 0.92em;
+            }
+            .wav-export-row input[type="number"] {
+                width: 4.8em;
+                margin-right: 0.2em;
+            }
+            .wav-export-row select {
+                border: 1px solid #b0bec5;
+                border-radius: 4px;
+                padding: 0.3em 0.5em;
+                font-size: 0.95rem;
+                background: #f9fbfd;
+            }
+            .wav-export-status {
+                margin: 0.6em 0 0 0;
+                font-size: 0.85em;
+                color: #1976d2;
+                font-family: 'Roboto Mono', 'Menlo', 'Consolas', monospace;
             }
             .warning-banner {
                 background: #ffebee;
@@ -561,6 +613,34 @@
 						例: 1000Hz正弦波 -20dB 出力時にオシロ/AC電圧計で 100mVrms を測定した場合、-20 dBFS = 100 mVrms を入力。
 						<span v-if="isCalibrated">現在の設定目標出力: <strong>{{ targetVoltageDisplay }}</strong></span>
 					</p>
+				</div>
+			</details>
+			<details class="wav-export-section">
+				<summary style="cursor: pointer; color: #1976d2; font-weight: 500;">WAVファイル書き出し</summary>
+				<div class="wav-export-panel">
+					<div class="wav-export-row">
+						<label for="wavSampleRate">SR:</label>
+						<select id="wavSampleRate" v-model.number="wavSampleRate">
+							<option :value="44100">44100 Hz</option>
+							<option :value="48000">48000 Hz</option>
+							<option :value="96000">96000 Hz</option>
+							<option :value="192000">192000 Hz</option>
+						</select>
+						<label for="wavDurationSec">秒数:</label>
+						<input id="wavDurationSec" type="number" min="1" max="300" step="1" v-model.number="wavDurationSec">
+						<label for="wavBitDepth">Bit:</label>
+						<select id="wavBitDepth" v-model.number="wavBitDepth">
+							<option :value="16">16-bit</option>
+							<option :value="24">24-bit</option>
+						</select>
+						<button type="button" class="secondary-btn wav-export-btn" @click="exportWav" :disabled="isExportingWav">
+							{{ isExportingWav ? '生成中...' : 'WAVをダウンロード' }}
+						</button>
+					</div>
+					<p class="calibration-note">
+						現在の音源種類・ゲイン・+10dBオフセット・カスタム周波数の設定でモノラルPCM WAVファイルを生成します。
+					</p>
+					<p v-if="wavExportStatus" class="wav-export-status">{{ wavExportStatus }}</p>
 				</div>
 			</details>
 			<details style="margin-top: 1.5em; font-size: 0.9em;">

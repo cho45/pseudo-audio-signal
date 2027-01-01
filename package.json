@@ -6,6 +6,7 @@
   "scripts": {
     "serve": "serve . -l 3004",
     "generate:coeffs": "node scripts/generate_coeffs.js",
+    "generate:wav": "node scripts/generate_wav.js",
     "test:unit": "node --test tests/*.test.mjs",
     "test": "npm run test:unit && playwright test",
     "test:ui": "playwright test --ui"

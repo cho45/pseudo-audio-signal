@@ -1,4 +1,4 @@
-import { createApp } from 'https://cdn.jsdelivr.net/npm/vue@3.5.17/dist/vue.esm-browser.js';
+import { createApp } from 'vue';
 import { NoiseNode } from "./noise-node.js";
 import {
 	SPECTRUM_F_MIN,
@@ -13,6 +13,7 @@ import {
 	calcCrestFactorDb,
 	calcCalibratedVoltageMv,
 } from "./measurement-utils.js";
+import { generateSignalSamples, encodeWav } from "./wav-generator.js";
 
 const TEXT_INPUT_TYPES = new Set(['number', 'text', 'search', 'email', 'url', 'tel', 'password']);
 const STORAGE_KEY_CAL = 'pseudo-audio-signal:calibration';
@@ -45,6 +46,11 @@ const appOptions = {
 			lowSampleRateWarning: false,
 			calRefGainDb: -20,
 			calRefVoltageMv: '',
+			wavSampleRate: 48000,
+			wavDurationSec: 10,
+			wavBitDepth: 24,
+			isExportingWav: false,
+			wavExportStatus: '',
 		};
 	},
 
@@ -459,6 +465,56 @@ const appOptions = {
 			}
 		},
 
+		exportWav: async function () {
+			if (this.isExportingWav) return;
+			const gainDb = parseFiniteNumber(this.gainValue);
+			if (gainDb === null) {
+				this.wavExportStatus = 'エラー: 有効なゲイン値 (dB) を入力してください';
+				return;
+			}
+			const clampedGainDb = Math.max(-100, Math.min(0, gainDb));
+			const rawDuration = parseFiniteNumber(this.wavDurationSec);
+			const durationSec = Math.max(1, Math.min(300, rawDuration ?? 10));
+			const sampleRate = this.wavSampleRate;
+			const bitDepth = this.wavBitDepth;
+			const customFreqRaw = parseFiniteNumber(this.customFreq);
+			const customFreq = customFreqRaw !== null ? Math.max(20, Math.min(20000, customFreqRaw)) : 1000;
+
+			this.isExportingWav = true;
+			this.wavExportStatus = 'WAVファイルを生成中...';
+			try {
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				const result = generateSignalSamples({
+					waveType: this.waveType,
+					sampleRate,
+					durationSec,
+					gainDb: clampedGainDb,
+					offset10dB: this.offset10dB,
+					customFreq,
+				});
+				const wavBytes = encodeWav(result.samples, result.sampleRate, { bitDepth });
+				const filename = `${this.waveType}_${result.sampleRate}Hz_${durationSec}s_${bitDepth}bit.wav`;
+				const blob = new Blob([wavBytes], { type: 'audio/wav' });
+				const url = URL.createObjectURL(blob);
+				const a = document.createElement('a');
+				a.href = url;
+				a.download = filename;
+				document.body.appendChild(a);
+				a.click();
+				document.body.removeChild(a);
+				setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+				const clipNote = result.clippedSamples > 0
+					? ` / 警告: ${result.clippedSamples}サンプルがクリップ`
+					: '';
+				this.wavExportStatus = `${filename} を書き出しました (RMS: ${formatDbfs(result.rms)} dBFS, Peak: ${formatDbfs(result.peak)} dBFS${clipNote})`;
+			} catch (err) {
+				this.wavExportStatus = `エラー: ${err.message}`;
+			} finally {
+				this.isExportingWav = false;
+			}
+		},
+
 		startDrawing: function () {
 			if (this._rafId !== null) return;
 			const canvas = this.$refs.spectrum;
@@ -594,7 +650,6 @@ const appOptions = {
 				}
 				case "pseudoAudio":
 					pseudoGain = this.normalizationFactor;
-					console.log(`pseudoAudio gain: ${this.normalizationFactor.toFixed(3)}`);
 					break;
 				case "whitenoise":
 					whiteGain = 1;
@@ -806,6 +861,12 @@ const appOptions = {
 
 		this.$watch('calRefGainDb', () => this.saveCalibration());
 		this.$watch('calRefVoltageMv', () => this.saveCalibration());
+
+		if ('serviceWorker' in navigator) {
+			navigator.serviceWorker.register('./sw.js').catch((err) => {
+				console.warn('Service Worker registration failed:', err);
+			});
+		}
 	},
 
 	unmounted() {

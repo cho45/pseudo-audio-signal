@@ -1,0 +1,18 @@
+{
+  "name": "ITU-T G.227 疑似音声信号発生器",
+  "short_name": "G.227 疑似音声",
+  "description": "無線機特性試験用の ITU-T G.227 準拠疑似音声信号発生器（WebAudio）",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#1976d2",
+  "background_color": "#f5f7fa",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

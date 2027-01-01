@@ -13,6 +13,7 @@
 | スクリプト | 説明 |
 |-----------|------|
 | generate_coeffs.js | `g227-filter.js` を使ってフィルタ係数を生成し `coeffs.json` に出力（CI で使用） |
+| generate_wav.js | `wav-generator.js` を使って G.227 疑似音声や正弦波を WAV ファイルに書き出し |
 | generate_coeffs.py | Python 版フィルタ係数生成スクリプト |
 | verify_coeffs.py | 生成された `coeffs.json` の検証（理論特性との誤差評価） |
 | calculate_power_error.py | 帯域別総パワー誤差の計算・評価 |
@@ -29,6 +30,16 @@ npm run generate:coeffs
 ```
 
 任意の出力先を指定する場合は `--output <path>` を渡す。
+
+### WAV ファイルの生成（Node.js）
+
+```bash
+node scripts/generate_wav.js --type pseudoAudio --sr 48000 --duration 60 --gain -20 --bits 24 -o out.wav
+# または
+npm run generate:wav -- --sr 48000 --duration 10 --gain -20
+```
+
+主なオプション: `--type` (`pseudoAudio` / `whitenoise` / `sine1000Hz` / `sine1500Hz` / `sineCustom`)、`--freq`、`--sr`、`--duration`、`--gain`、`--offset-10db`、`--bits` (`16` / `24`)、`--seed`、`-o`/`--output`。
 
 ### フィルタ係数の生成（Python）
 
