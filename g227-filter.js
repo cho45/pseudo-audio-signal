@@ -167,11 +167,19 @@ export function freqToX(freqHz, width, fMin = SPECTRUM_F_MIN, fMax = SPECTRUM_F_
 /**
  * Expected WebAudio AnalyserNode.getFloatFrequencyData() level (dB)
  * for ITU-T G.227 pseudo-audio (Gaussian white noise) at freqHz.
- * Uses Blackman window (alpha=0.16) mean-square factor 0.3046, 1/N DFT scaling,
- * and Rayleigh magnitude expectation sqrt(pi)/2.
+ * Uses Blackman window (alpha=0.16) mean-square factor 0.3046 and 1/N DFT scaling.
+ * Defaults to unbiased linear-power expectation (linearPower = true, for Welch/power averaging).
+ * Pass { linearPower: false } for legacy Rayleigh magnitude expectation (sqrt(pi)/2 factor).
  */
-export function calcAnalyserG227ExpectedDb(freqHz, normalizationFactor, effectiveGainRate, fftSize) {
-	const factor = (Math.sqrt(Math.PI) / 2) * Math.sqrt(0.3046 / fftSize);
+export function calcAnalyserG227ExpectedDb(
+	freqHz,
+	normalizationFactor,
+	effectiveGainRate,
+	fftSize,
+	{ linearPower = true } = {}
+) {
+	const rayleighFactor = linearPower ? 1 : Math.sqrt(Math.PI) / 2;
+	const factor = rayleighFactor * Math.sqrt(0.3046 / fftSize);
 	const amp = evalG227Gain(freqHz) * normalizationFactor * effectiveGainRate * factor;
 	return amp > 0 ? 20 * Math.log10(amp) : -Infinity;
 }

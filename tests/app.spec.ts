@@ -305,6 +305,174 @@ test.describe('疑似音声発生器', () => {
       await expect(page.locator('.toggle-btn')).toHaveText('Stop');
     });
 
+    test('スペクトラム集約方式切替・時間平均トレースのトグルとフレームカウントリセットが動作すること', async ({ page }) => {
+      const aggSelect = page.locator('#spectrumAggregation');
+      const avgToggle = page.locator('#showSpectrumAvg');
+      const avgBadge = page.locator('.spectrum-avg-badge');
+      const resetBtn = page.locator('.peak-reset-btn');
+
+      await expect(aggSelect).toHaveValue('oct24');
+      await expect(avgToggle).toBeChecked();
+      await expect(avgBadge).toBeVisible();
+
+      // 時間平均フレームが増えることを確認
+      await expect.poll(async () => {
+        const text = await avgBadge.textContent();
+        const match = text?.match(/平均:\s*(\d+)回/);
+        return match ? parseInt(match[1], 10) : 0;
+      }, { timeout: 6000 }).toBeGreaterThanOrEqual(2);
+
+      // 集約方式の切替がエラーなく動作すること
+      for (const mode of ['oct12', 'pixel', 'raw', 'oct24']) {
+        await aggSelect.selectOption(mode);
+        await expect(aggSelect).toHaveValue(mode);
+      }
+
+      // リセットボタンおよび R キーで平均回数がリセットされて再蓄積すること
+      const countBeforeReset = await avgBadge.textContent().then((t) => {
+        const m = t?.match(/平均:\s*(\d+)回/);
+        return m ? parseInt(m[1], 10) : 0;
+      });
+      await resetBtn.click();
+      await expect.poll(async () => {
+        const t = await avgBadge.textContent();
+        const m = t?.match(/平均:\s*(\d+)回/);
+        const n = m ? parseInt(m[1], 10) : 0;
+        return n < countBeforeReset || n === 1;
+      }, { timeout: 3000 }).toBe(true);
+
+      await page.keyboard.press('KeyR');
+      await expect.poll(async () => {
+        const t = await avgBadge.textContent();
+        const m = t?.match(/平均:\s*(\d+)回/);
+        return m ? parseInt(m[1], 10) : 0;
+      }, { timeout: 5000 }).toBeGreaterThanOrEqual(1);
+
+      // 時間平均トグルで凡例キャンバスとバッジが更新されること
+      const gridOn = await page.evaluate(() => document.querySelectorAll('canvas')[0].toDataURL());
+      await avgToggle.uncheck();
+      await expect(avgBadge).toBeHidden();
+      const gridOff = await page.evaluate(() => document.querySelectorAll('canvas')[0].toDataURL());
+      expect(gridOff).not.toBe(gridOn);
+
+      await avgToggle.check();
+      await expect(avgBadge).toBeVisible();
+    });
+
+    test('AnalyserNode (smoothingTimeConstant=0) と Welch 平均のレベルが calcAnalyserG227ExpectedDb と一致すること', async ({ page }) => {
+      const results = await page.evaluate(async () => {
+        const { designG227Filter, calcAnalyserG227ExpectedDb } = await import('/g227-filter.js');
+        const { dbToLinearPower, buildSpectrumBuckets, aggregateBucketPower, WelchPowerAverager } = await import('/spectrum-utils.js');
+        const { generateSignalSamples } = await import('/wav-generator.js');
+
+        const fftSize = 8192;
+        const durationSec = 2.0;
+        const gainDb = -20;
+        const gainRate = Math.pow(10, gainDb / 20);
+
+        const ctx = new AudioContext();
+        const sr = ctx.sampleRate;
+        if (ctx.state === 'suspended') {
+          await ctx.resume();
+        }
+        const filter = designG227Filter(sr);
+        const { samples } = generateSignalSamples({
+          waveType: 'pseudoAudio',
+          sampleRate: sr,
+          durationSec,
+          gainDb,
+          offset10dB: false,
+          seed: 20270101,
+        });
+
+        const audioBuf = ctx.createBuffer(1, samples.length, sr);
+        audioBuf.getChannelData(0).set(samples);
+
+        const src = ctx.createBufferSource();
+        src.buffer = audioBuf;
+        src.loop = true;
+
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = fftSize;
+        analyser.smoothingTimeConstant = 0;
+        analyser.minDecibels = -120;
+        analyser.maxDecibels = 0;
+        const smoothingReadback = analyser.smoothingTimeConstant;
+
+        src.connect(analyser);
+        src.start();
+
+        const binCount = analyser.frequencyBinCount;
+        const binFreqs = new Float32Array(binCount);
+        for (let i = 0; i < binCount; i++) {
+          binFreqs[i] = (sr / fftSize) * i;
+        }
+        const buckets = buildSpectrumBuckets(binFreqs, 600, 20, 20000, 'oct12');
+        const testFreqs = [300, 600, 1000, 2000, 3400];
+
+        const welch = new WelchPowerAverager(binCount);
+        const freqData = new Float32Array(binCount);
+        const powerFrame = new Float64Array(binCount);
+
+        const warmupMs = Math.ceil((fftSize / sr) * 1000) + 40;
+        await new Promise((r) => setTimeout(r, warmupMs));
+
+        const hopMs = Math.max(16, (fftSize / sr) * 250);
+        const targetFrames = 30;
+        for (let f = 0; f < targetFrames; f++) {
+          analyser.getFloatFrequencyData(freqData);
+          for (let k = 0; k < binCount; k++) {
+            powerFrame[k] = dbToLinearPower(freqData[k]);
+          }
+          welch.addPowerFrame(powerFrame);
+          await new Promise((r) => setTimeout(r, hopMs));
+        }
+
+        src.stop();
+        await ctx.close();
+
+        const bucketDb = new Float32Array(buckets.count);
+        aggregateBucketPower(welch.meanPower, buckets, bucketDb, 'mean');
+
+        const checks = testFreqs.map((f) => {
+          let bestIdx = 0;
+          let bestDist = Infinity;
+          for (let b = 0; b < buckets.count; b++) {
+            const d = Math.abs(Math.log(buckets.freqs[b] / f));
+            if (d < bestDist) {
+              bestDist = d;
+              bestIdx = b;
+            }
+          }
+          const measuredDb = bucketDb[bestIdx];
+          const expectedDb = calcAnalyserG227ExpectedDb(
+            buckets.freqs[bestIdx],
+            filter.normalizationFactor,
+            gainRate,
+            fftSize
+          );
+          return {
+            freq: f,
+            bucketFreq: buckets.freqs[bestIdx],
+            measuredDb,
+            expectedDb,
+            diffDb: measuredDb - expectedDb,
+          };
+        });
+
+        return { sr, smoothingReadback, frameCount: welch.frameCount, checks };
+      });
+
+      expect(results.smoothingReadback).toBe(0);
+      expect(results.frameCount).toBe(30);
+      for (const c of results.checks) {
+        expect(
+          Math.abs(c.diffDb),
+          `sr=${results.sr}Hz freq=${c.freq}Hz bucket=${c.bucketFreq.toFixed(1)}Hz measured=${c.measuredDb.toFixed(2)}dB expected=${c.expectedDb.toFixed(2)}dB diff=${c.diffDb.toFixed(2)}dB`
+        ).toBeLessThan(1.5);
+      }
+    });
+
     test('スペクトラムグリッドとG.227理論曲線オーバーレイが描画・更新されること', async ({ page }) => {
       await waitAudioStable(page, 0.3);
 

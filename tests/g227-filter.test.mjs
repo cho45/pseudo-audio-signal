@@ -211,9 +211,12 @@ test('freqToX and calcAnalyserG227ExpectedDb behave accurately', () => {
 	const db600 = calcAnalyserG227ExpectedDb(600, 7.0, 0.1, 8192);
 	const db100 = calcAnalyserG227ExpectedDb(100, 7.0, 0.1, 8192);
 	const db10k = calcAnalyserG227ExpectedDb(10000, 7.0, 0.1, 8192);
+	const db600Legacy = calcAnalyserG227ExpectedDb(600, 7.0, 0.1, 8192, { linearPower: false });
 	assert.ok(Number.isFinite(db600));
 	assert.ok(Math.abs((db600 - db100) - 11.005) < 0.01);
 	assert.ok(Math.abs((db600 - db10k) - 45.192) < 0.01);
+	const expectedDiff = 20 * Math.log10(Math.sqrt(Math.PI) / 2);
+	assert.ok(Math.abs((db600Legacy - db600) - expectedDiff) < 1e-9);
 	assert.equal(calcAnalyserG227ExpectedDb(600, 7.0, 0, 8192), -Infinity);
 });
 

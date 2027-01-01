@@ -14,6 +14,12 @@ import {
 	calcCalibratedVoltageMv,
 } from "./measurement-utils.js";
 import { generateSignalSamples, encodeWav } from "./wav-generator.js";
+import {
+	dbToLinearPower,
+	buildSpectrumBuckets,
+	aggregateBucketPower,
+	WelchPowerAverager,
+} from "./spectrum-utils.js";
 
 const TEXT_INPUT_TYPES = new Set(['number', 'text', 'search', 'email', 'url', 'tel', 'password']);
 const STORAGE_KEY_CAL = 'pseudo-audio-signal:calibration';
@@ -51,6 +57,9 @@ const appOptions = {
 			wavBitDepth: 24,
 			isExportingWav: false,
 			wavExportStatus: '',
+			spectrumAggregation: 'oct24',
+			showSpectrumAvg: true,
+			spectrumAvgFrames: 0,
 		};
 	},
 
@@ -142,16 +151,21 @@ const appOptions = {
 				this.analyser.maxDecibels = 0;
 				this.analyser.minDecibels = -120;
 				this.analyser.fftSize = 2 ** 13;
+				this.analyser.smoothingTimeConstant = 0;
 				this.offset10dBGain.connect(this.analyser);
 
 				const binCount = this.analyser.frequencyBinCount;
 				this._freqData = new Float32Array(binCount);
 				this._timeData = new Float32Array(this.analyser.fftSize);
+				this._rawPower = new Float64Array(binCount);
+				this._livePower = new Float64Array(binCount);
+				this._hasLivePower = false;
+				this._peakHoldPower = null;
+				this._welchAverager = new WelchPowerAverager(binCount);
 
 				this._spectrumFMin = SPECTRUM_F_MIN;
 				this._spectrumFMax = Math.min(SPECTRUM_F_MAX, sr / 2);
 				this._binFreqs = new Float32Array(binCount);
-				this._binX = new Float32Array(binCount);
 				for (let i = 0; i < binCount; i++) {
 					this._binFreqs[i] = (sr / this.analyser.fftSize) * i;
 				}
@@ -192,14 +206,21 @@ const appOptions = {
 			this._canvasCssHeight = cssHeight;
 			this._canvasDpr = dpr;
 
-			if (this.analyser && this.audioContext && this._binFreqs && this._binX) {
-				const fMin = this._spectrumFMin;
-				const fMax = this._spectrumFMax;
-				for (let i = 0; i < this._binFreqs.length; i++) {
-					const f = this._binFreqs[i];
-					this._binX[i] = f >= fMin && f <= fMax ? freqToX(f, cssWidth, fMin, fMax) : NaN;
-				}
+			if (this.analyser && this.audioContext && this._binFreqs) {
+				this.rebuildSpectrumBuckets();
 			}
+		},
+
+		rebuildSpectrumBuckets: function () {
+			if (!this._binFreqs) return;
+			this._spectrumBuckets = buildSpectrumBuckets(
+				this._binFreqs,
+				this._canvasCssWidth,
+				this._spectrumFMin,
+				this._spectrumFMax,
+				this.spectrumAggregation
+			);
+			this._bucketDb = new Float32Array(this._spectrumBuckets.count);
 		},
 
 		drawGrid: function () {
@@ -330,14 +351,17 @@ const appOptions = {
 
 			// 凡例（右上）
 			const legendItems = [
-				{ label: '実測', color: '#000000', dashed: false },
-				{ label: 'Peak Hold', color: 'rgba(255, 0, 0, 0.5)', dashed: false },
+				{ label: '実測', color: this.showSpectrumAvg ? 'rgba(0, 0, 0, 0.45)' : '#000000', dashed: false },
 			];
+			if (this.showSpectrumAvg) {
+				legendItems.push({ label: '時間平均 (Welch)', color: '#e65100', dashed: false });
+			}
+			legendItems.push({ label: 'Peak Hold', color: 'rgba(255, 0, 0, 0.5)', dashed: false });
 			if (showTheory) {
 				legendItems.push({ label: 'G.227理論値 (±2dB)', color: '#1976d2', dashed: true });
 			}
 			const rowH = 18;
-			const boxW = showTheory ? 156 : 96;
+			const boxW = showTheory || this.showSpectrumAvg ? 160 : 104;
 			const boxH = legendItems.length * rowH + 10;
 			const boxX = width - boxW - 8;
 			const boxY = 20;
@@ -424,17 +448,39 @@ const appOptions = {
 			this.isClipping = false;
 			this._msHistory = [];
 			this._clipHoldUntil = 0;
+			this._peakHoldPower = null;
+			this._hasLivePower = false;
+			if (this._welchAverager) this._welchAverager.reset();
+			this.spectrumAvgFrames = 0;
+			this._avgWarmupUntil = 0;
+			this._lastAvgSampleTime = 0;
+			this._lastDrawTime = 0;
 		},
 
 		resetMeasurements: function () {
 			this._msHistory = [];
-			this._peakHoldData = null;
+			this._peakHoldPower = null;
+			this._hasLivePower = false;
 			this._clipHoldUntil = 0;
 			this.isClipping = false;
+			this._lastDrawTime = 0;
+			this._lastAvgSampleTime = 0;
+			if (this._welchAverager) this._welchAverager.reset();
+			this.spectrumAvgFrames = 0;
+			if (this.analyser && this.audioContext) {
+				this._avgWarmupUntil =
+					performance.now() + Math.ceil((this.analyser.fftSize / this.audioContext.sampleRate) * 1000) + 30;
+			} else {
+				this._avgWarmupUntil = 0;
+			}
 		},
 
 		resetPeakHold: function () {
-			this._peakHoldData = null;
+			this._peakHoldPower = null;
+			if (this._welchAverager) this._welchAverager.reset();
+			this.spectrumAvgFrames = 0;
+			this._avgWarmupUntil = 0;
+			this._lastAvgSampleTime = 0;
 		},
 
 		clearCalibration: function () {
@@ -520,24 +566,33 @@ const appOptions = {
 			const canvas = this.$refs.spectrum;
 			const ctx = canvas.getContext('2d');
 			const binCount = this.analyser.frequencyBinCount;
-			const range = this.analyser.minDecibels - this.analyser.maxDecibels;
+			const minDb = this.analyser.minDecibels;
+			const maxDb = this.analyser.maxDecibels;
+			const range = minDb - maxDb;
+			const floorDb = minDb - 10;
 			const freqData = this._freqData;
 			const timeData = this._timeData;
+			const rawPower = this._rawPower;
+			const livePower = this._livePower;
+			const welch = this._welchAverager;
+			const hopMs = Math.max(16, (this.analyser.fftSize / this.audioContext.sampleRate) * 250);
+			const emaTauSec = 0.075;
 
-			const drawTrace = (values, strokeStyle, binX, height) => {
+			const drawBucketTrace = (buckets, bucketDb, strokeStyle, lineWidth, height) => {
+				const count = buckets.count;
+				if (count === 0) return;
+				const xs = buckets.xs;
 				ctx.beginPath();
 				ctx.strokeStyle = strokeStyle;
-				ctx.lineWidth = 1.2;
-				let started = false;
-				for (let i = 1; i < binCount; i++) {
-					const x = binX[i];
-					if (Number.isNaN(x)) continue;
-					const y = ((values[i] - this.analyser.maxDecibels) / range) * height;
-					if (!started) {
-						ctx.moveTo(x, y);
-						started = true;
+				ctx.lineWidth = lineWidth;
+				for (let b = 0; b < count; b++) {
+					const db = bucketDb[b];
+					const clampedDb = Number.isFinite(db) && db > floorDb ? db : floorDb;
+					const y = ((clampedDb - maxDb) / range) * height;
+					if (b === 0) {
+						ctx.moveTo(xs[b], y);
 					} else {
-						ctx.lineTo(x, y);
+						ctx.lineTo(xs[b], y);
 					}
 				}
 				ctx.stroke();
@@ -549,29 +604,76 @@ const appOptions = {
 					return;
 				}
 
+				const nowMs = performance.now();
 				const width = this._canvasCssWidth;
 				const height = this._canvasCssHeight;
 				const dpr = this._canvasDpr;
-				const binX = this._binX;
+				const buckets = this._spectrumBuckets;
+				const bucketDb = this._bucketDb;
 
 				this.analyser.getFloatFrequencyData(freqData);
+				for (let i = 0; i < binCount; i++) {
+					rawPower[i] = dbToLinearPower(freqData[i]);
+				}
 
-				// ピークホールドの更新
-				if (!this._peakHoldData || this._peakHoldData.length !== binCount) {
-					this._peakHoldData = new Float32Array(freqData);
+				// フレームレート非依存の線形パワーEMA（ライブ表示用）
+				if (!this._hasLivePower || this._lastDrawTime === 0) {
+					livePower.set(rawPower);
+					this._hasLivePower = true;
 				} else {
+					const dtSec = Math.min(0.25, Math.max(0, (nowMs - this._lastDrawTime) / 1000));
+					const alpha = Math.exp(-dtSec / emaTauSec);
+					const oneMinusAlpha = 1 - alpha;
 					for (let i = 0; i < binCount; i++) {
-						if (freqData[i] > this._peakHoldData[i]) {
-							this._peakHoldData[i] = freqData[i];
+						livePower[i] = alpha * livePower[i] + oneMinusAlpha * rawPower[i];
+					}
+				}
+				this._lastDrawTime = nowMs;
+
+				// ピークホールドの更新（線形パワー）
+				if (!this._peakHoldPower || this._peakHoldPower.length !== binCount) {
+					this._peakHoldPower = new Float64Array(livePower);
+				} else {
+					const peak = this._peakHoldPower;
+					for (let i = 0; i < binCount; i++) {
+						if (livePower[i] > peak[i]) {
+							peak[i] = livePower[i];
 						}
 					}
+				}
+
+				// Welch 線形パワー時間平均の更新（75%オーバーラップ相当）
+				if (
+					welch &&
+					nowMs >= this._avgWarmupUntil &&
+					(this._lastAvgSampleTime === 0 || nowMs - this._lastAvgSampleTime >= hopMs)
+				) {
+					welch.addPowerFrame(rawPower);
+					this._lastAvgSampleTime = nowMs;
+					this.spectrumAvgFrames = welch.frameCount;
 				}
 
 				ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 				ctx.clearRect(0, 0, width, height);
 
-				drawTrace(this._peakHoldData, "rgba(255, 0, 0, 0.35)", binX, height);
-				drawTrace(freqData, "#000000", binX, height);
+				if (buckets && bucketDb && buckets.count > 0) {
+					aggregateBucketPower(this._peakHoldPower, buckets, bucketDb, 'max');
+					drawBucketTrace(buckets, bucketDb, 'rgba(255, 0, 0, 0.35)', 1.1, height);
+
+					aggregateBucketPower(livePower, buckets, bucketDb, 'mean');
+					drawBucketTrace(
+						buckets,
+						bucketDb,
+						this.showSpectrumAvg ? 'rgba(0, 0, 0, 0.45)' : '#000000',
+						this.showSpectrumAvg ? 1.1 : 1.3,
+						height
+					);
+
+					if (this.showSpectrumAvg && welch && welch.frameCount > 0) {
+						aggregateBucketPower(welch.meanPower, buckets, bucketDb, 'mean');
+						drawBucketTrace(buckets, bucketDb, '#e65100', 2.0, height);
+					}
+				}
 
 				// 時間領域データによる計測
 				this.analyser.getFloatTimeDomainData(timeData);
@@ -592,7 +694,6 @@ const appOptions = {
 				this.peak = maxAbs;
 
 				// 移動平均の計算（時間ベース2秒間、二乗平均から平方根を算出）
-				const nowMs = performance.now();
 				this._msHistory.push({ t: nowMs, ms });
 				const cutoff = nowMs - 2000;
 				while (this._msHistory.length > 1 && this._msHistory[0].t < cutoff) {
@@ -788,11 +889,19 @@ const appOptions = {
 		this._rafId = null;
 		this._stopTimerId = null;
 		this._msHistory = [];
-		this._peakHoldData = null;
+		this._rawPower = null;
+		this._livePower = null;
+		this._hasLivePower = false;
+		this._peakHoldPower = null;
+		this._welchAverager = null;
+		this._spectrumBuckets = null;
+		this._bucketDb = null;
+		this._avgWarmupUntil = 0;
+		this._lastAvgSampleTime = 0;
+		this._lastDrawTime = 0;
 		this._freqData = null;
 		this._timeData = null;
 		this._binFreqs = null;
-		this._binX = null;
 		this._spectrumFMin = SPECTRUM_F_MIN;
 		this._spectrumFMax = SPECTRUM_F_MAX;
 		this._clipHoldUntil = 0;
@@ -861,6 +970,12 @@ const appOptions = {
 
 		this.$watch('calRefGainDb', () => this.saveCalibration());
 		this.$watch('calRefVoltageMv', () => this.saveCalibration());
+		this.$watch('spectrumAggregation', () => {
+			this.rebuildSpectrumBuckets();
+		});
+		this.$watch('showSpectrumAvg', () => {
+			this.drawGrid();
+		});
 
 		if ('serviceWorker' in navigator) {
 			navigator.serviceWorker.register('./sw.js').catch((err) => {

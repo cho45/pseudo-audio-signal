@@ -8,6 +8,7 @@ const LOCAL_ASSETS = [
 	'./script.js',
 	'./g227-filter.js',
 	'./measurement-utils.js',
+	'./spectrum-utils.js',
 	'./noise-node.js',
 	'./noise-processor.js',
 	'./wav-generator.js',

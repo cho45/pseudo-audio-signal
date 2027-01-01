@@ -1,105 +1,88 @@
 # プロジェクト改善計画 (pseudo-audio-signal)
 
-本ドキュメントは、Webアプリ・DSP設計・Pythonスクリプト・テスト・ドキュメント全体に対するレビュー結果と、3段階の改善ロードマップをまとめたものです。
-
-## 現状の強み
-
-- **高精度なフィルタ設計**: ITU-T G.227 の伝達関数を 4次双一次IIR + 97タップFIR補正で近似し、50Hz–10kHz で RMSE 0.002 dB を達成
-- **厳密な RMS 正規化**: Parseval の定理に基づくエネルギー正規化係数を `coeffs.json` に統合
-- **実機運用ドキュメント**: `MEASUREMENT_GUIDE.md` に DAC 選定・校正手順・トラブルシューティングを整備
-- **自動検証 CI**: Python 係数検証テストと Playwright E2E テストが GitHub Actions に統合済み
+本ドキュメントは、プロジェクト全体（Web アプリ・DSP 設計・WAV 生成・PWA・テスト・スクリプト・CI）に対するレビュー結果をもとに、残存バグ・アーキテクチャ改善案・無線機測定器としての UX 強化項目を整理したものです。
 
 ---
 
-## フェーズ 1: バグ修正・測定の信頼性確保・アクセシビリティ改善
+## 1. 残存バグ・不整合修正と依存関係の軽量化（最優先）
 
-実際の無線機測定器として安全かつ信頼性高く動作させるための最優先修正。
+低コストかつ効果の高い修正・整理項目。
 
-### 対象項目チェックリスト
-
-- [x] **停止中に設定変更すると勝手に音が出るバグの修正**: `applySetting()` が `isStarted` を確認するようガードし、Stop 中にゲイン/波形/オフセットを変更しても出力が再開されないようにする
-- [x] **起動・停止のレースコンディション解消**: `coeffsPromise` を `mounted()` で同期代入し、`ensureAudioInitialized()` で初期化 Promise を排他制御。初期化中に停止された場合の割込みチェックを追加
-- [x] **停止時のリソース解放**: `stop()` で 5ms フェードアウト後に `audioContext.suspend()` を呼び出し、`requestAnimationFrame` ループも停止して不要な CPU 消費を排除
-- [x] **クリックノイズ防止**: `setTargetAtTime`（時定数 5ms）を使い、Start/Stop・ゲイン・波形・オフセット・周波数切替時のポップノイズを防止
-- [x] **RMS / Peak 計測の正確化**:
-  - `Math.max(...data)` をループによる絶対ピーク `max(|x|)` に変更（負側ピークの検出とスタックオーバーフロー回避）
-  - 移動平均を「RMS の算術平均」から「二乗平均（パワー）の算術平均 → 平方根」へ修正し、イェンセンの不等式によるバイアスを解消
-  - 固定 120 フレームではなく時間ベース（2秒間）のウィンドウへ変更し、高リフレッシュレート画面に対応
-  - 設定変更時・再開時に計測履歴とピークホールドをリセット
-- [x] **クリッピング検出と UI 警告**: `|x| >= 1.0`（0 dBFS 超過）をリアルタイム検出（2秒ラッチ）して警告バナーを表示。Gain 説明文を「0dB = RMS 1.0 基準」かつ波形ごとのクリッピング目安を含む正確な表現へ更新
-- [x] **サンプルレート不一致の警告表示**: 実行環境の `sampleRate` と適用した `coeffs.json` のサンプルレートが異なる場合（例: 96kHz/192kHz 環境で 48kHz 係数が選択された場合）に警告バナーを表示（※動的生成による根治はフェーズ 2）
-- [x] **スペクトラム計測バグ修正**:
-  - `peakHoldData` のバッファ長を `data.length` (8192) から `frequencyBinCount` (4096) に修正（時間領域データの混入を解消）
-  - DC ビン `i = 0`（`Math.log(0) = -Infinity`）をスキップし、`i = 1` から描画
-  - グリッド描画の `ctx.beginPath()` 漏れとコメント誤記（`// -70` → `// -100`）を修正
-- [x] **アクセシビリティ・HTML/CSS 修正**:
-  - 60fps 更新で読み上げキューが詰まる `#measurement-status` の `aria-live="polite"` 要素を削除
-  - `<meta name="viewport">` から `maximum-scale=1.0, user-scalable=no` を削除（WCAG 2.1 AA 対応）
-  - `<html lang="ja">` を追加
-  - `@media (max-width: 700px)` のデッド CSS `#canvas` を `.canvas` に修正
-  - Google Fonts のプロトコル相対 URL を `https://` に変更し、未使用の `Material+Icons` を削除。非推奨の `<link rev="made">` を削除
-  - ラジオボタン・チェックボックスにフォーカスが残っていても数字/矢印ショートカットが効くように `handleKeyDown` を改善（`Space` はボタン/入力系ではネイティブ動作を優先）
-  - `ArrowUp` / `ArrowDown` の浮動小数点誤差を回避し、`gainValue` / `customFreq` に `v-model.number` を適用
-- [x] **`noise-node.js` の改善**:
-  - Box-Muller 変換で `Math.sqrt(-2 * Math.log(a))` と `2 * Math.PI * b` の重複計算を 1 回に削減
-  - 変数名 `variance` → `stdDev`、`average` → `mean` に修正し、奇数長バッファへの境界ガードを追加
-  - `context.audioWorklet.addModule(url)` 後に `URL.revokeObjectURL(url)` を `try ... finally` で呼び出してリークを解消
-- [x] **リグレッションテスト追加 (`tests/app.spec.ts`)**: `pageerror` チェック、停止中設定変更、素早い Start/Stop 連打、クリッピング警告表示/消去、ラジオボタン選択後のキーボードショートカット動作を検証
+- [ ] **起動エラーの UI 通知 (`script.js`)**
+  - `toggleStartStop()` が `async` な `this.start()` を `catch` せずに呼んでいるため、非 HTTPS 環境（`audioWorklet` 未対応）やデバイス初期化失敗時に UI 上に何も表示されず `UnhandledPromiseRejection` になる問題を修正する
+  - 例外を捕捉し、画面上の警告バナーに原因を表示する
+- [ ] **Vue 3 の本番ビルド化・外部通信ゼロ化 (`index.html` / `sw.js`)**
+  - 開発ビルド `vue.esm-browser.js`（未圧縮・約 520 KB）から本番ビルド `vue.esm-browser.prod.js`（約 130 KB）へ切り替える
+  - もしくは `vendor/` にローカル同梱し、Google Fonts もシステムフォント + `font-variant-numeric: tabular-nums` に置き換えることで、閉域ラボ環境でも初回から完全オフライン動作させ、`sw.js` での外部 CDN 取得失敗時にローカル資産プリキャッシュまで失敗するリスクと SRI ハッシュの二重管理を解消する
+- [ ] **ノイズ系クリッピング目安の見直しと事前警告 (`index.html` / `script.js`)**
+  - ガウス雑音は 48 kHz で 0.3 秒に 1 回 $4\sigma$（+12 dB）、60 秒で $5.45\sigma$（+14.7 dB）に達するため、安全目安を `-12 dB` 超から **`-15 dB` 以下**（60 秒基準）へ改定する
+  - `+10 dB` オフセット込みの実効ゲインに対する事前ヘッドルーム警告を追加する
+- [ ] **`sineCustom` 周波数上限のナイキスト連動 (`script.js` / `wav-generator.js`)**
+  - 周波数クランプ上限を `20000 Hz` 固定から `Math.min(20000, sampleRate / 2)` に変更し、`sampleRate < 40000`（例: 32 kHz）環境でのエイリアシング（折り返し）を防止する
+- [ ] **実効ゲイン表示の整合 (`index.html` / `script.js`)**
+  - `+10 dB` オフセット ON 時や範囲外入力時にも、`gainValueRate` ではなく実際に適用される `effectiveGainRate`（実効 dB / 倍率）を UI 上に明示表示し、入力値・読み上げ値との食い違いを解消する
+- [ ] **不要リソース参照・フォント指定の整理 (`index.html`)**
+  - 存在しない `/favicon.ico` へのリンク（毎回 404）を削除する
+  - Google Fonts URL に含まれていない `'Roboto Mono'` の指定を整理する
+- [ ] **`analyser.smoothingTimeConstant` の明示設定 (`script.js`)**
+  - `calcAnalyserG227ExpectedDb()` の前提である `smoothingTimeConstant = 0.8` を明示設定し、ブラウザ既定値への暗黙依存を排除する
+- [ ] **CI 検証と旧スクリプトの整合 (`.github/workflows/ci.yml` / `scripts/`)**
+  - `verify-coeffs` ジョブが `generate_coeffs.js` で `coeffs.json` を上書きしてから検証しているため、コミット済み `coeffs.json` の陳腐化を検出できるよう `git diff --exit-code coeffs.json` を追加する（またはアプリ未使用となった `coeffs.json` の配置・管理方法を見直す）
+  - 旧設計式（`np.concatenate` + DC 正規化 `fir / np.sum(fir)`）のまま残っている `scripts/fir_optimization_analysis.py` を現在のエネルギーマッチング正規化と同期、またはアーカイブ扱いと明記する
 
 ---
 
-## フェーズ 2: DSP のサンプルレート非依存化とスペクトラム表示刷新
+## 2. DSP・WAV 生成のアーキテクチャ刷新（高インパクト）
 
-事前計算済み `coeffs.json` への依存とサンプルレート不一致問題を根本解消し、測定器としての視認性を高める。
+数値安定性・演算効率・大容量 WAV 書き出し耐性を根本から改善。
 
-- [x] **G.227 フィルタ係数のブラウザ側 JS 動的生成**:
-  - 4次アナログ伝達関数の双一次変換（固定基底多項式）を純粋 JS で実装
-  - 補正 FIR（97タップ Type-I 実偶対称）を余弦和 + 修正ベッセル関数 $I_0$（Kaiser 窓 $\beta = 8.0$）で直接計算
-  - Parseval に基づく RMS 正規化係数を算出
-  - 32k / 44.1k / 48k / 88.2k / 96k / 192kHz 等、任意の DAC サンプルレートで自動・高精度（約 10ms・50Hz–10kHz RMSE 0.001–0.003 dB）に対応
-- [x] **スペクトラム表示の改善**:
-  - X 軸の表示範囲を 20Hz–20kHz の対数スケールへ改善（1–50Hz に横幅の約 40% が消費される問題を解消）
-  - ITU-T G.227 理論曲線（および許容範囲目安）をグリッド層にオーバーレイ描画
-  - ピークホールドのリセットボタン追加
-- [x] **測定器表示の強化**:
-  - 実サンプルレート・適用フィルタ情報の常時表示
-  - Peak の dBFS 表示とクレストファクタ（dB）の追加
-  - 任意の基準電圧校正機能（例: `-20 dBFS = 100 mVrms` を入力すると推定出力電圧 `mVrms` を併記）
-- [x] **検証基盤・スクリプト整合（フェーズ 3 から前倒し完了）**:
-  - `OfflineAudioContext` によるブラウザ実フィルタ周波数特性 E2E テスト（44.1k / 48k / 96kHz）
-  - `scripts/generate_coeffs.js` の作成と CI 連携、`scripts/generate_coeffs.py` / `scripts/verify_coeffs.py` の `include_nyquist=True`・`irfft`・台形則整合
-  - `README.md` / `MEASUREMENT_GUIDE.md` / `scripts/README.md` の最新化
+- [ ] **G.227 フィルタの厳密因数分解と 2次セクション（SOS）×2段化 (`g227-filter.js` / `script.js`)**
+  - G.227 アナログ伝達関数を厳密に因数分解し、4次直接形 IIR を 2次セクション（SOS）×2段へ分割する：
+    $$H(p) = \frac{(p + 20)^2 (p^2 + 90p + 1)}{2(11p + 20)(23p + 20)(23p^2 + 45p + 23)}$$
+  - 現行の「双一次変換 + 97タップ対称 FIR」の閉形式精度（0.002 dB）と全サンプルレートでの絶対安定性を維持したまま、4つの極が 870 Hz–1818 Hz に集中することに起因する高サンプルレート時の係数感度悪化だけを解消する（検証値: 192 kHz での float32 量子化誤差 **0.80 dB → 0.00033 dB**、約 2,400 倍改善）
+- [ ] **WAV 生成のチャンク処理・ストリーミング化 (`wav-generator.js` / `scripts/generate_wav.js`)**
+  - 現状は UI 上限の 192 kHz / 300 秒（5,760 万サンプル）で `samples`・`raw`・`yIir` の `Float64Array` 3本（各約 460 MB）＋ 24-bit WAV バッファ（173 MB）＝ **合計約 1.55 GB** を同時確保するため、OOM クラッシュや長時間フリーズのリスクがある
+  - 4096 サンプル単位のブロック処理（`Noise → SOS IIR → 対称 FIR → PCM 書き込み`）へ変更し、CLI はファイルへ逐次ストリーム書き出し化する（さらなる高速化が必要な場合はオーバーラップ・アド FFT 畳み込みを検討）
+- [ ] **ブラウザ WAV 書き出しの Web Worker 化 (`script.js`)**
+  - 生成処理を Web Worker へ逃がし、進捗表示とキャンセルに対応してメインスレッドのフリーズ・再生中の音声途切れを防止する
+- [ ] **WAV 出力品質の強化 (`wav-generator.js`)**
+  - 16-bit PCM 出力時の **TPDF ディザ**（小信号正弦波の量子化スプリアス低減）に対応する
+  - **32-bit IEEE Float WAV**（`audioFormat = 3`）出力オプションを追加する
 
 ---
 
-## フェーズ 3: 軽整備・オフライン運用・WAV 書き出し
+## 3. 測定器としての信頼性・UX 強化
 
-効果 × コスト × リスクで再評価し、3a / 3b / 3c と見送り項目に整理。
+実際の無線機試験（総務省 別表第三十五 等）の運用精度と作業効率を向上。
 
-### フェーズ 3a: 軽整備・テスト高速化・残存不整合の整理
+- [ ] **メータ専用 `AudioWorklet` の導入**
+  - `requestAnimationFrame` 依存の読み取り（フォアグラウンドでの約 10 回重複カウント、バックグラウンドタブ・スリープ時の 1 fps 以下スロットリングによる 80% 超のクリッピング見逃し）を解消する
+  - DSP 本体は触らず出力段に分岐接続し、サンプル単位の True RMS / True Peak / 累積クリップサンプル数を常時監視する
+- [ ] **出力 DAC のアプリ内直接選択 (`AudioContext.setSinkId()`)**
+  - 対応ブラウザで USB DAC を明示選択できるようにし、PC 内蔵スピーカーからの大音量ノイズ誤爆を防止する
+  - デバイス変更時のサンプルレート変化にも追従する
+- [ ] **出力チャンネル構成の選択**
+  - `L+R` / `L のみ` / `R のみ` / 擬似バランス（`L=+x, R=-x`）の切替に対応し、試験治具の片チャンネル使用やアンバランス DAC からの +6 dB 擬似バランス出力を支援する
+- [x] **スペクトラム表示の対数ビンパワー集約・時間平均トレース**
+  - 4096 ビンをそのまま `lineTo` する高域密集表示を改善し、ピクセル幅または 1/12–1/24 オクターブごとのパワー集約描画を追加する
+  - 時間方向の線形パワー平均（Welch 的平均）トレースを追加し、G.227 理論曲線との一致度を一目で確認できるようにする
+- [ ] **基準レベル記憶（リファレンス相対 dB 操作）**
+  - 1000 Hz 正弦波で求めた基準ゲインをワンクリックで記憶し、疑似音声への切替や `+10 dB` 適用を相対 dB（例: `REF +10.0 dB`）で操作できるモードを追加する
 
-- [x] **Playwright テスト高速化**: `waitForTimeout(3000/5000)` を `expect.poll()` に置換して実行時間短縮・フレーク低減
-- [x] **`noise-node.js` の独立モジュール化**: `Function.toString()` + `Blob URL` をやめ、`noise-processor.js` として独立 ES モジュール化（CSP 対応・DevTools デバッグ性向上）
-- [x] **`applySetting()` 内の `console.log` 整理**: ゲイン調整のたびに出力される不要ログを削除または整理
-- [x] **`scripts/calculate_power_error.py` のパス修正**: `coeffs.json` の相対パス読み込みを `SCRIPT_DIR` 基準に修正
-- [x] **`docs/README.md` の更新**: 削除済み `calculate_rms_normalization.py` への言及と旧 RMSE 数値を最新状態に同期
-- ※ **維持**: 停止時にスペクトラム canvas の最終フレームが残る挙動は現状のまま維持する
+---
 
-### フェーズ 3b: オフライン運用・PWA（要検討）
+## 見送り（対象外）
 
-Vue 3 は維持する（Vanilla JS 化は見送り）。
+- **純 IIR 化による 97タップ FIR / `ConvolverNode` の撤去**
+  - 検証の結果、以下のデメリットが確認されたため、SOS 2段化のみ採用し現行の「双一次変換 IIR + 97タップ対称 FIR」を維持する：
+    - **精度低下**: 48 kHz で Fig.2 RMSE が 0.002 dB → 0.017 dB、全帯域 RMSE が 0.021 dB → 0.075 dB（最大 0.43 dB）へ悪化し、現行の CI（`verify_coeffs.py`）およびユニットテスト基準を下回る
+    - **動的設計の複雑化・破綻リスク**: 因果フィルタ化にはスペクトル因数分解と非負制約が必要で、単純な最小二乗フィットでは 96 kHz / 192 kHz で悪条件化により $|B(\omega)|^2 < 0$ が発生しやすい
+    - **頑健性と既存資産との整合性**: 現行方式の閉形式・全サンプルレートでの絶対安定性、および既存検証資産（`coeffs.json` / `verify_coeffs.py` / Notebook）との整合性を保つ方が堅実（WAV 生成速度はチャンク処理＋対称 FIR / 必要ならオーバーラップ・アド FFT と Web Worker 化で対応）
 
-- [x] **方針 A（第1候補）**: PWA（Service Worker + Web App Manifest）でオフラインキャッシュ化。Vue 3 は CDN 経由のまま SRI (`sha384-...`) 付き importmap + SW キャッシュでオフライン動作に対応
-- [ ] **方針 B（次点）**: Vue 3 のローカル同梱（+ システムフォント化）で初回・CI 含め外部 CDN 非依存化（必要に応じ PWA と併用）
+---
 
-### フェーズ 3c: 機能拡張
+## 推奨着手順
 
-- [x] **G.227 疑似音声 WAV 書き出し機能**:
-  - `g227-filter.js` を利用した共通モジュール `wav-generator.js`、Node.js CLI スクリプト `scripts/generate_wav.js`、ブラウザ UI からの `.wav` ダウンロードの両方に対応
-- [ ] （任意）**メータ専用 `AudioWorklet`**: サンプル単位の厳密な True Peak / Clip Count / True RMS 計測（DSP 本体は触らず出力段に計測用ノードを追加）
-
-### 見送り（対象外）
-
-- **Vanilla JS 化**: 保守スタイルの変更が大きく、E2E も安定しているため見送り
-- **IIR + FIR の DSP 本体の `AudioWorklet` 移植**: ブラウザネイティブ `IIRFilterNode + ConvolverNode` が 44.1k / 48k / 96kHz すべてで `< 0.05 dB` を達成済みのため見送り
-- **Python 4 スクリプトの G.227 式共通モジュール化**: JS (`g227-filter.js` + `scripts/generate_coeffs.js`) が正になったため不要
+1. **項目 1（最優先・低コスト・高効果）**: 起動エラー UI 通知、Vue 本番ビルド化／ローカル同梱、`customFreq` ナイキスト制限、クリッピング目安 `-15 dB` 改定、`effectiveGainRate` 表示、`/favicon.ico` 削除、`smoothingTimeConstant` 明示、CI の `git diff` 検証
+2. **項目 2（高インパクト）**: G.227 フィルタの SOS 2段化、WAV 生成のチャンク処理＋Web Worker 化
+3. **項目 3（測定器としての完成度向上）**: メータ専用 `AudioWorklet`、スペクトラム対数ビンパワー平均表示、`setSinkId()` 出力先選択、チャンネルモード切替、リファレンス記憶
