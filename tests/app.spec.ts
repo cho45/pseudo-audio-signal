@@ -169,6 +169,19 @@ test.describe('疑似音声発生器', () => {
     await expect(page.locator('input[value="sine1000Hz"]')).toBeChecked();
   });
 
+  test('修飾キー併用時はキーボードショートカットが発火しないこと', async ({ page }) => {
+    await expect(page.locator('input[value="pseudoAudio"]')).toBeChecked();
+    await expect(page.locator('#offset10dB')).not.toBeChecked();
+
+    await page.keyboard.press('Control+Digit2');
+    await page.keyboard.press('Meta+Digit2');
+    await expect(page.locator('input[value="pseudoAudio"]')).toBeChecked();
+
+    await page.keyboard.press('Control+Equal');
+    await page.keyboard.press('Meta+Equal');
+    await expect(page.locator('#offset10dB')).not.toBeChecked();
+  });
+
   test('停止中に設定変更しても音声出力が開始されないこと', async ({ page }) => {
     const btn = page.locator('.toggle-btn');
 
@@ -250,6 +263,16 @@ test.describe('疑似音声発生器', () => {
 
       await page.locator('#gainValue').fill('-20');
       await expect(page.locator('.clip-warning')).toBeHidden({ timeout: 5000 });
+    });
+
+    test('ゲイン入力が空のときは無音 (rate=0) になり0dB出力にならないこと', async ({ page }) => {
+      await page.locator('input[value="sine1000Hz"]').check();
+      await page.locator('#gainValue').fill('');
+
+      const rateValue = page.locator('.data-label', { hasText: /^rate:$/ }).locator('+ .data-value');
+      await expect(rateValue).toHaveText('0.00000');
+      await waitAudioStable(page, 0.3);
+      await expect(page.locator('.clip-warning')).toBeHidden();
     });
   });
 });

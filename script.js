@@ -3,6 +3,22 @@ import { NoiseNode } from "./noise-node.js";
 
 const TEXT_INPUT_TYPES = new Set(['number', 'text', 'search', 'email', 'url', 'tel', 'password']);
 
+function parseFiniteNumber(value) {
+	if (value === '' || value === null || value === undefined) return null;
+	const n = Number(value);
+	return Number.isFinite(n) ? n : null;
+}
+
+function setParamSmooth(param, value, now, tau = 0.005) {
+	if (typeof param.cancelAndHoldAtTime === 'function') {
+		param.cancelAndHoldAtTime(now);
+	} else {
+		param.cancelScheduledValues(now);
+		param.setValueAtTime(param.value, now);
+	}
+	param.setTargetAtTime(value, now, tau);
+}
+
 const appOptions = {
 	data() {
 		return {
@@ -34,130 +50,138 @@ const appOptions = {
 		},
 
 		_initAudioGraph: async function () {
-			this.audioContext = new AudioContext();
+			const ctx = new AudioContext();
+			this.audioContext = ctx;
+			try {
+				const [, allCoeffs] = await Promise.all([
+					NoiseNode.addModule(ctx),
+					this.coeffsPromise,
+				]);
 
-			const [, allCoeffs] = await Promise.all([
-				NoiseNode.addModule(this.audioContext),
-				this.coeffsPromise,
-			]);
+				this.oscillatorNode = this.audioContext.createOscillator();
+				this.oscillatorNode.type = "sine";
+				this.oscillatorNode.frequency.value = 1000;
+				this.oscillatorNode.start();
+				this.oscillatorGain = this.audioContext.createGain();
+				this.oscillatorGain.gain.value = 0;
 
-			this.oscillatorNode = this.audioContext.createOscillator();
-			this.oscillatorNode.type = "sine";
-			this.oscillatorNode.frequency.value = 1000;
-			this.oscillatorNode.start();
-			this.oscillatorGain = this.audioContext.createGain();
-			this.oscillatorGain.gain.value = 0;
+				this.noiseNode = new NoiseNode(this.audioContext, {});
+				this.pseudoAudioGain = this.audioContext.createGain();
+				this.pseudoAudioGain.gain.value = 0;
 
-			this.noiseNode = new NoiseNode(this.audioContext, {});
-			this.pseudoAudioGain = this.audioContext.createGain();
-			this.pseudoAudioGain.gain.value = 0;
+				this.whitenoiseGain = this.audioContext.createGain();
+				this.whitenoiseGain.gain.value = 0;
 
-			this.whitenoiseGain = this.audioContext.createGain();
-			this.whitenoiseGain.gain.value = 0;
+				const sr = this.audioContext.sampleRate;
+				// 最も近いサンプリングレートの係数を選択
+				const availableSrs = Object.keys(allCoeffs).map(Number);
+				const targetSr = availableSrs.reduce((prev, curr) =>
+					Math.abs(curr - sr) < Math.abs(prev - sr) ? curr : prev
+				);
+				const { iir: iir1, fir: firCoeffs, normalization_factor } = allCoeffs[targetSr];
+				this.normalizationFactor = normalization_factor;
+				this.sampleRate = sr;
+				this.coeffSampleRate = targetSr;
+				this.sampleRateMismatch = (targetSr !== sr);
 
-			const sr = this.audioContext.sampleRate;
-			// 最も近いサンプリングレートの係数を選択
-			const availableSrs = Object.keys(allCoeffs).map(Number);
-			const targetSr = availableSrs.reduce((prev, curr) =>
-				Math.abs(curr - sr) < Math.abs(prev - sr) ? curr : prev
-			);
-			const { iir: iir1, fir: firCoeffs, normalization_factor } = allCoeffs[targetSr];
-			this.normalizationFactor = normalization_factor;
-			this.sampleRate = sr;
-			this.coeffSampleRate = targetSr;
-			this.sampleRateMismatch = (targetSr !== sr);
+				if (this.sampleRateMismatch) {
+					console.warn(`Sample rate mismatch: actual ${sr}Hz, using coefficients for ${targetSr}Hz`);
+				} else {
+					console.log(`Using coefficients for ${targetSr}Hz (Actual SR: ${sr}Hz)`);
+				}
 
-			if (this.sampleRateMismatch) {
-				console.warn(`Sample rate mismatch: actual ${sr}Hz, using coefficients for ${targetSr}Hz`);
-			} else {
-				console.log(`Using coefficients for ${targetSr}Hz (Actual SR: ${sr}Hz)`);
+				this.iirFilterNode1 = this.audioContext.createIIRFilter(iir1.num, iir1.den);
+
+				const firBuffer = this.audioContext.createBuffer(1, firCoeffs.length, sr);
+				const firData = firBuffer.getChannelData(0);
+				for (let i = 0, len = firCoeffs.length; i < len; i++) {
+					firData[i] = firCoeffs[i];
+				}
+
+				this.firFilterNode = this.audioContext.createConvolver();
+				this.firFilterNode.normalize = false;
+				this.firFilterNode.buffer = firBuffer;
+
+				this.offset10dBGain = this.audioContext.createGain();
+				this.offset10dBGain.gain.value = 1;
+
+				this.outGain = this.audioContext.createGain();
+				this.outGain.gain.value = 0;
+
+				[
+					this.noiseNode,
+					this.iirFilterNode1,
+					this.firFilterNode,
+					this.pseudoAudioGain,
+					this.outGain
+				].reduce((r, i) => (r.connect(i), i));
+
+				[
+					this.noiseNode,
+					this.whitenoiseGain,
+					this.outGain
+				].reduce((r, i) => (r.connect(i), i));
+
+				[
+					this.oscillatorNode,
+					this.oscillatorGain,
+					this.outGain
+				].reduce((r, i) => (r.connect(i), i));
+
+				[
+					this.outGain,
+					this.offset10dBGain,
+					this.audioContext.destination
+				].reduce((r, i) => (r.connect(i), i));
+
+				this.analyser = this.audioContext.createAnalyser();
+				this.analyser.maxDecibels = -20;
+				this.analyser.minDecibels = -120;
+				this.analyser.fftSize = 2 ** 13;
+				this.offset10dBGain.connect(this.analyser);
+
+				const binCount = this.analyser.frequencyBinCount;
+				this._freqData = new Float32Array(binCount);
+				this._timeData = new Float32Array(this.analyser.fftSize);
+				const range = this.analyser.minDecibels - this.analyser.maxDecibels; // -100
+				this._freqMax = Math.log(sr / 2);
+				this._freqLog = new Float32Array(binCount);
+				for (let i = 0; i < binCount; i++) {
+					this._freqLog[i] = i === 0 ? -Infinity : Math.log(sr / this.analyser.fftSize * i);
+				}
+
+				const gridCanvas = this.$refs.spectrumGrid;
+				const gridCtx = gridCanvas.getContext('2d');
+				gridCtx.clearRect(0, 0, gridCanvas.width, gridCanvas.height);
+				gridCtx.strokeStyle = "#cccccc";
+				gridCtx.fillStyle = "#cccccc";
+				gridCtx.font = "20px sans-serif";
+				gridCtx.textBaseline = "top";
+				gridCtx.beginPath();
+				for (const f of [33, 50, 100, 500, 1000, 5000, 10000]) {
+					const freq = Math.log(f);
+					const x = freq / this._freqMax * gridCanvas.width;
+					gridCtx.moveTo(x, 0);
+					gridCtx.lineTo(x, gridCanvas.height);
+					gridCtx.fillText(`${f}`, x + 2, 0);
+				}
+				gridCtx.stroke();
+
+				gridCtx.beginPath();
+				for (const dB of [-10, -20, -30, -40, -50, -60, -70, -80, -90, -100]) {
+					const y = (dB - this.analyser.maxDecibels) / range;
+					gridCtx.moveTo(0, gridCanvas.height * y);
+					gridCtx.lineTo(gridCanvas.width, gridCanvas.height * y);
+					gridCtx.fillText(`${dB} dB`, 0, gridCanvas.height * y);
+				}
+				gridCtx.stroke();
+			} catch (err) {
+				if (this.audioContext === ctx) {
+					this.audioContext = null;
+				}
+				ctx.close().catch(() => {});
+				throw err;
 			}
-
-			this.iirFilterNode1 = this.audioContext.createIIRFilter(iir1.num, iir1.den);
-
-			const firBuffer = this.audioContext.createBuffer(1, firCoeffs.length, sr);
-			const firData = firBuffer.getChannelData(0);
-			for (let i = 0, len = firCoeffs.length; i < len; i++) {
-				firData[i] = firCoeffs[i];
-			}
-
-			this.firFilterNode = this.audioContext.createConvolver();
-			this.firFilterNode.normalize = false;
-			this.firFilterNode.buffer = firBuffer;
-
-			this.offset10dBGain = this.audioContext.createGain();
-			this.offset10dBGain.gain.value = 1;
-
-			this.outGain = this.audioContext.createGain();
-			this.outGain.gain.value = 0;
-
-			[
-				this.noiseNode,
-				this.iirFilterNode1,
-				this.firFilterNode,
-				this.pseudoAudioGain,
-				this.outGain
-			].reduce((r, i) => (r.connect(i), i));
-
-			[
-				this.noiseNode,
-				this.whitenoiseGain,
-				this.outGain
-			].reduce((r, i) => (r.connect(i), i));
-
-			[
-				this.oscillatorNode,
-				this.oscillatorGain,
-				this.outGain
-			].reduce((r, i) => (r.connect(i), i));
-
-			[
-				this.outGain,
-				this.offset10dBGain,
-				this.audioContext.destination
-			].reduce((r, i) => (r.connect(i), i));
-
-			this.analyser = this.audioContext.createAnalyser();
-			this.analyser.maxDecibels = -20;
-			this.analyser.minDecibels = -120;
-			this.analyser.fftSize = 2 ** 13;
-			this.offset10dBGain.connect(this.analyser);
-
-			const binCount = this.analyser.frequencyBinCount;
-			this._freqData = new Float32Array(binCount);
-			this._timeData = new Float32Array(this.analyser.fftSize);
-			const range = this.analyser.minDecibels - this.analyser.maxDecibels; // -100
-			this._freqMax = Math.log(sr / 2);
-			this._freqLog = new Float32Array(binCount);
-			for (let i = 0; i < binCount; i++) {
-				this._freqLog[i] = i === 0 ? -Infinity : Math.log(sr / this.analyser.fftSize * i);
-			}
-
-			const gridCanvas = this.$refs.spectrumGrid;
-			const gridCtx = gridCanvas.getContext('2d');
-			gridCtx.clearRect(0, 0, gridCanvas.width, gridCanvas.height);
-			gridCtx.strokeStyle = "#cccccc";
-			gridCtx.fillStyle = "#cccccc";
-			gridCtx.font = "20px sans-serif";
-			gridCtx.textBaseline = "top";
-			gridCtx.beginPath();
-			for (const f of [33, 50, 100, 500, 1000, 5000, 10000]) {
-				const freq = Math.log(f);
-				const x = freq / this._freqMax * gridCanvas.width;
-				gridCtx.moveTo(x, 0);
-				gridCtx.lineTo(x, gridCanvas.height);
-				gridCtx.fillText(`${f}`, x + 2, 0);
-			}
-			gridCtx.stroke();
-
-			gridCtx.beginPath();
-			for (const dB of [-10, -20, -30, -40, -50, -60, -70, -80, -90, -100]) {
-				const y = (dB - this.analyser.maxDecibels) / range;
-				gridCtx.moveTo(0, gridCanvas.height * y);
-				gridCtx.lineTo(gridCanvas.width, gridCanvas.height * y);
-				gridCtx.fillText(`${dB} dB`, 0, gridCanvas.height * y);
-			}
-			gridCtx.stroke();
 		},
 
 		start: async function () {
@@ -168,11 +192,21 @@ const appOptions = {
 			}
 			try {
 				await this.ensureAudioInitialized();
-				if (!this.isStarted) return;
+				if (!this.isStarted) {
+					if (this.audioContext && this.audioContext.state === 'running') {
+						this.audioContext.suspend();
+					}
+					return;
+				}
 				if (this.audioContext.state === 'suspended') {
 					await this.audioContext.resume();
 				}
-				if (!this.isStarted) return;
+				if (!this.isStarted) {
+					if (this.audioContext && this.audioContext.state === 'running') {
+						this.audioContext.suspend();
+					}
+					return;
+				}
 				this.resetMeasurements();
 				this.applySetting();
 				this.startDrawing();
@@ -191,8 +225,7 @@ const appOptions = {
 			}
 			if (this.audioContext && this.outGain) {
 				const now = this.audioContext.currentTime;
-				this.outGain.gain.cancelScheduledValues(now);
-				this.outGain.gain.setTargetAtTime(0, now, 0.005);
+				setParamSmooth(this.outGain.gain, 0, now, 0.005);
 				this._stopTimerId = setTimeout(() => {
 					this._stopTimerId = null;
 					if (!this.isStarted && this.audioContext && this.audioContext.state === 'running') {
@@ -330,10 +363,6 @@ const appOptions = {
 			if (!this.audioContext || !this.outGain || !this.isStarted) return;
 			const now = this.audioContext.currentTime;
 			const tau = 0.005;
-			const setSmooth = (param, value) => {
-				param.cancelScheduledValues(now);
-				param.setTargetAtTime(value, now, tau);
-			};
 
 			let oscGain = 0;
 			let pseudoGain = 0;
@@ -341,17 +370,17 @@ const appOptions = {
 
 			switch (this.waveType) {
 				case "sine1000Hz":
-					setSmooth(this.oscillatorNode.frequency, 1000);
+					setParamSmooth(this.oscillatorNode.frequency, 1000, now, tau);
 					oscGain = Math.sqrt(2);
 					break;
 				case "sine1500Hz":
-					setSmooth(this.oscillatorNode.frequency, 1500);
+					setParamSmooth(this.oscillatorNode.frequency, 1500, now, tau);
 					oscGain = Math.sqrt(2);
 					break;
 				case "sineCustom": {
-					const freq = Number(this.customFreq);
-					const clampedFreq = Number.isFinite(freq) ? Math.max(20, Math.min(20000, freq)) : 1000;
-					setSmooth(this.oscillatorNode.frequency, clampedFreq);
+					const freq = parseFiniteNumber(this.customFreq);
+					const clampedFreq = freq !== null ? Math.max(20, Math.min(20000, freq)) : 1000;
+					setParamSmooth(this.oscillatorNode.frequency, clampedFreq, now, tau);
 					oscGain = Math.sqrt(2);
 					break;
 				}
@@ -364,11 +393,11 @@ const appOptions = {
 					break;
 			}
 
-			setSmooth(this.oscillatorGain.gain, oscGain);
-			setSmooth(this.pseudoAudioGain.gain, pseudoGain);
-			setSmooth(this.whitenoiseGain.gain, whiteGain);
-			setSmooth(this.outGain.gain, this.gainValueRate);
-			setSmooth(this.offset10dBGain.gain, this.offset10dB ? Math.pow(10, 10 / 20) : 1);
+			setParamSmooth(this.oscillatorGain.gain, oscGain, now, tau);
+			setParamSmooth(this.pseudoAudioGain.gain, pseudoGain, now, tau);
+			setParamSmooth(this.whitenoiseGain.gain, whiteGain, now, tau);
+			setParamSmooth(this.outGain.gain, this.gainValueRate, now, tau);
+			setParamSmooth(this.offset10dBGain.gain, this.offset10dB ? Math.pow(10, 10 / 20) : 1, now, tau);
 		},
 
 		toggleStartStop: function () {
@@ -380,6 +409,10 @@ const appOptions = {
 		},
 
 		handleKeyDown: function (event) {
+			if (event.ctrlKey || event.metaKey || event.altKey) {
+				return;
+			}
+
 			const target = event.target;
 			const tagName = target && target.tagName;
 
@@ -401,16 +434,25 @@ const appOptions = {
 				return;
 			}
 
+			// ラジオボタンでは ArrowUp/ArrowDown のネイティブ操作を優先
+			if (
+				tagName === 'INPUT' &&
+				target.type === 'radio' &&
+				(event.code === 'ArrowUp' || event.code === 'ArrowDown')
+			) {
+				return;
+			}
+
 			const keyActions = {
 				'Space': () => this.toggleStartStop(),
 				'ArrowUp': () => {
-					const current = Number(this.gainValue);
-					const base = Number.isFinite(current) ? current : -20;
+					const parsed = parseFiniteNumber(this.gainValue);
+					const base = parsed !== null ? parsed : -20;
 					this.gainValue = Math.min(0, Math.round((base + 1) * 10) / 10);
 				},
 				'ArrowDown': () => {
-					const current = Number(this.gainValue);
-					const base = Number.isFinite(current) ? current : -20;
+					const parsed = parseFiniteNumber(this.gainValue);
+					const base = parsed !== null ? parsed : -20;
 					this.gainValue = Math.max(-100, Math.round((base - 1) * 10) / 10);
 				},
 				'Digit1': () => this.waveType = 'pseudoAudio',
@@ -438,8 +480,8 @@ const appOptions = {
 
 	computed: {
 		gainValueRate: function () {
-			const v = Number(this.gainValue);
-			if (!Number.isFinite(v)) return 0;
+			const v = parseFiniteNumber(this.gainValue);
+			if (v === null) return 0;
 			const clamped = Math.max(-100, Math.min(0, v));
 			return Math.pow(10, clamped / 20);
 		},
