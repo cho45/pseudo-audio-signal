@@ -64,12 +64,15 @@ def evaluate_performance(sr, iir_num, iir_den, fir_coeffs):
 
 
 def calculate_normalization_factor(iir_num, iir_den, fir_coeffs):
-    """周波数応答から正規化係数を計算"""
-    _, h_iir = signal.freqz(iir_num, iir_den, worN=32768)
-    _, h_fir = signal.freqz(fir_coeffs, worN=32768)
+    """周波数応答から正規化係数を計算（台形則による Parseval 積分）"""
+    _, h_iir = signal.freqz(iir_num, iir_den, worN=32769, include_nyquist=True)
+    _, h_fir = signal.freqz(fir_coeffs, [1], worN=32769, include_nyquist=True)
     h_combined = h_iir * h_fir
-    power_sum = np.sum(np.abs(h_combined)**2)
-    rms_output = np.sqrt(power_sum / len(h_combined))
+    weights = np.ones(len(h_combined))
+    weights[0] = 0.5
+    weights[-1] = 0.5
+    mean_power = np.sum(weights * np.abs(h_combined)**2) / (len(h_combined) - 1)
+    rms_output = np.sqrt(mean_power)
     return 1.0 / rms_output
 
 

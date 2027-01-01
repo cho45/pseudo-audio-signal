@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import {
 	SPECTRUM_F_MIN,
 	SPECTRUM_F_MAX,
@@ -147,8 +150,11 @@ for (const sr of [32000, 44100, 48000, 88200, 96000, 192000]) {
 	});
 }
 
-test('designG227Filter matches coeffs.json at 44100Hz and 48000Hz', () => {
-	const coeffs = JSON.parse(fs.readFileSync(new URL('../coeffs.json', import.meta.url), 'utf8'));
+test('coeffs.json matches designG227Filter and scripts/generate_coeffs.js output', () => {
+	const coeffsPath = new URL('../coeffs.json', import.meta.url);
+	const expectedText = fs.readFileSync(coeffsPath, 'utf8');
+	const coeffs = JSON.parse(expectedText);
+
 	for (const sr of [44100, 48000]) {
 		const res = designG227Filter(sr);
 		const ref = coeffs[String(sr)];
@@ -156,7 +162,25 @@ test('designG227Filter matches coeffs.json at 44100Hz and 48000Hz', () => {
 			assert.ok(Math.abs(res.iir.num[i] - ref.iir.num[i]) < 1e-12);
 			assert.ok(Math.abs(res.iir.den[i] - ref.iir.den[i]) < 1e-12);
 		}
-		assert.ok(Math.abs(res.normalizationFactor - ref.normalization_factor) < 1e-3);
+		assert.equal(ref.fir.length, res.fir.length);
+		for (let i = 0; i < res.fir.length; i++) {
+			assert.ok(Math.abs(res.fir[i] - ref.fir[i]) < 1e-12);
+		}
+		assert.ok(Math.abs(res.normalizationFactor - ref.normalization_factor) < 1e-12);
+	}
+
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'g227-coeffs-'));
+	const tmpOut = path.join(tmpDir, 'coeffs.json');
+	try {
+		execFileSync(
+			process.execPath,
+			[new URL('../scripts/generate_coeffs.js', import.meta.url).pathname, '--output', tmpOut],
+			{ stdio: 'pipe' }
+		);
+		const generatedText = fs.readFileSync(tmpOut, 'utf8');
+		assert.equal(generatedText, expectedText);
+	} finally {
+		fs.rmSync(tmpDir, { recursive: true, force: true });
 	}
 });
 

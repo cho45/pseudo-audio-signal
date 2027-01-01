@@ -4,6 +4,7 @@
 
 ## 必要環境
 
+- Node.js 20+（`generate_coeffs.js` 用）
 - Python 3.12+
 - uv（パッケージ管理）
 
@@ -11,14 +12,25 @@
 
 | スクリプト | 説明 |
 |-----------|------|
-| generate_coeffs.py | フィルタ係数を生成し `coeffs.json` に出力 |
+| generate_coeffs.js | `g227-filter.js` を使ってフィルタ係数を生成し `coeffs.json` に出力（CI で使用） |
+| generate_coeffs.py | Python 版フィルタ係数生成スクリプト |
 | verify_coeffs.py | 生成された `coeffs.json` の検証（理論特性との誤差評価） |
 | calculate_power_error.py | 帯域別総パワー誤差の計算・評価 |
 | fir_optimization_analysis.py | FIR係数の最適化分析・可視化 |
 
 ## 実行方法
 
-### フィルタ係数の生成
+### フィルタ係数の生成（Node.js / CI）
+
+```bash
+node scripts/generate_coeffs.js
+# または
+npm run generate:coeffs
+```
+
+任意の出力先を指定する場合は `--output <path>` を渡す。
+
+### フィルタ係数の生成（Python）
 
 ```bash
 uv run --python 3.12 --with numpy --with scipy scripts/generate_coeffs.py
@@ -66,11 +78,13 @@ uv run --python 3.12 --with numpy --with scipy --with matplotlib scripts/fir_opt
 {
   "44100": {
     "iir": { "num": [...], "den": [...] },
-    "fir": [...]
+    "fir": [...],
+    "normalization_factor": 6.697701437634263
   },
   "48000": {
     "iir": { "num": [...], "den": [...] },
-    "fir": [...]
+    "fir": [...],
+    "normalization_factor": 6.987579969828808
   }
 }
 ```

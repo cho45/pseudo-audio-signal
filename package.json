@@ -2,8 +2,10 @@
   "name": "pseudo-audio-signal",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "serve": "serve . -l 3004",
+    "generate:coeffs": "node scripts/generate_coeffs.js",
     "test:unit": "node --test tests/*.test.mjs",
     "test": "npm run test:unit && playwright test",
     "test:ui": "playwright test --ui"
