@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "serve": "serve . -l 3004",
-    "test": "playwright test",
+    "test:unit": "node --test tests/*.test.mjs",
+    "test": "npm run test:unit && playwright test",
     "test:ui": "playwright test --ui"
   },
   "devDependencies": {
