@@ -11,6 +11,13 @@ WebAudio で音声を生成しています。白色雑音を生成するため�
 
 **注意**: AudioWorklet は HTTPS 環境または localhost でのみ動作します。
 
+### 主な機能
+
+- **サンプルレート非依存の動的フィルタ設計**: ブラウザ上で実行環境のサンプルレート（44.1k / 48k / 88.2k / 96k / 192kHz 等）に合わせて G.227 フィルタ係数を動的生成
+- **スペクトラム表示**: 20Hz〜20kHz 対数スケール、DPR 対応、電話音声帯域の網掛け、ITU-T G.227 理論曲線と ±2dB 許容帯のオーバーレイ、ピークホールドリセット（`R` キー対応）
+- **測定器向け表示・保護**: RMS / Peak の dBFS 表示、クレストファクタ（dB）表示、クリッピング警告（ピーク ≥ 1.0 / 0 dBFS 超過）
+- **基準電圧校正（任意）**: 基準ゲインと実測電圧（mVrms）を入力すると推定出力電圧を併記（`localStorage` に保存）
+
 ## 測定器としての使用方法
 
 実際の無線機測定に使用する場合は、以下のガイドを参照してください：
@@ -21,23 +28,23 @@ WebAudio で音声を生成しています。白色雑音を生成するため�
 
 <img src="./docs/G.227-curve.png">
 
-ITU-T G.227 記載のアナログフィルタを双一次変換してデジタルIIRフィルタとし、さらにFIRで補正しています。係数の算出は以下の通り Jupyter Notebook で行いました。
+ITU-T G.227 記載のアナログフィルタを双一次変換してデジタルIIRフィルタ（4次）とし、さらに97タップの対称FIRフィルタで補正しています。設計手法の検証は Jupyter Notebook で行い、同じアルゴリズムを [g227-filter.js](./g227-filter.js) に実装してブラウザ実行時に `AudioContext.sampleRate` に応じて係数を動的生成しています。
 
 理論特性に対する誤差（RMSE）:
 
-| 帯域 | 44100Hz | 48000Hz |
-|------|---------|---------|
-| 10Hz〜ナイキスト | 0.024 dB (0.27%) | 0.021 dB (0.25%) |
-| G.227 Figure 2 範囲 (50Hz-10kHz) | 0.002 dB (0.03%) | 0.002 dB (0.02%) |
-| 電話音声帯域 (300Hz-3.4kHz) | 0.002 dB (0.02%) | 0.001 dB (0.02%) |
+| 帯域 | 44100Hz | 48000Hz | 96000Hz |
+|------|---------|---------|---------|
+| 10Hz〜ナイキスト | 0.024 dB (0.27%) | 0.021 dB (0.24%) | 0.012 dB (0.13%) |
+| G.227 Figure 2 範囲 (50Hz-10kHz) | 0.003 dB (0.03%) | 0.002 dB (0.03%) | 0.001 dB (0.01%) |
+| 電話音声帯域 (300Hz-3.4kHz) | 0.002 dB (0.02%) | 0.002 dB (0.02%) | 0.001 dB (0.02%) |
 
 帯域別総パワー誤差（理論値とのエネルギー比）:
 
-| 帯域 | 44100Hz | 48000Hz |
-|------|---------|---------|
-| 10Hz〜ナイキスト | -0.0001 dB (-0.003%) | -0.0001 dB (-0.003%) |
-| G.227 Figure 2 範囲 (50Hz-10kHz) | -0.0001 dB (-0.003%) | -0.0001 dB (-0.003%) |
-| 電話音声帯域 (300Hz-3.4kHz) | +0.0002 dB (+0.004%) | +0.0002 dB (+0.004%) |
+| 帯域 | 44100Hz | 48000Hz | 96000Hz |
+|------|---------|---------|---------|
+| 10Hz〜ナイキスト | +0.0000 dB (+0.000%) | +0.0000 dB (+0.000%) | +0.0000 dB (+0.000%) |
+| G.227 Figure 2 範囲 (50Hz-10kHz) | +0.0000 dB (+0.000%) | +0.0000 dB (+0.000%) | +0.0000 dB (+0.000%) |
+| 電話音声帯域 (300Hz-3.4kHz) | +0.0003 dB (+0.008%) | +0.0003 dB (+0.007%) | +0.0002 dB (+0.004%) |
 
 - https://nbviewer.jupyter.org/github/cho45/pseudo-audio-signal/blob/master/docs/03-iir-fir.ipynb
 
@@ -46,50 +53,74 @@ ITU-T G.227 記載のアナログフィルタを双一次変換してデジタ�
 ### 信号処理フロー
 
 ```
-White Noise → IIR Filter → FIR Filter → Output
-Generator      (4th order)   (Correction)
-   |               |             |
-AudioWorklet   coeffs.iir    coeffs.fir
+White Noise → IIR Filter → FIR Filter → Gain Normalization → Output
+Generator      (4th order)   (97 taps)    (RMS = 1.0 ref)
+   |               |             |               |
+AudioWorklet   filter.iir    filter.fir   filter.normalizationFactor
+                     └──── g227-filter.js ────┘
 ```
 
 ### 雑音発生方式
 
-ホワイトノイズ生成には **Box-Muller変換** を使用し、正規分布に従う高品質な雑音を生成しています：
+ホワイトノイズ生成には **Box-Muller変換** を使用し、正規分布に従う高品質な雑音を生成しています。
 
 ### フィルタ係数
 
-すべてのフィルタ係数は `coeffs.json` に事前計算済みで格納されています（44100Hz / 48000Hz 対応）：
+実行時は [g227-filter.js](./g227-filter.js) の `designG227Filter(audioContext.sampleRate)` によって、44.1k / 48k / 88.2k / 96k / 192kHz など任意のサンプルレートに対応する係数をその場で算出します。
+
+リポジトリ内の `coeffs.json` は検証・参照用に `44100Hz` / `48000Hz` の出力を保持しています：
 
 ```json
 {
   "44100": {
     "iir": { "num": [...], "den": [...] },
-    "fir": [...]
+    "fir": [...],
+    "normalization_factor": 6.697701437634263
   },
   "48000": { ... }
 }
 ```
 
-係数の再生成は `scripts/generate_coeffs.py` で行えます。
+`coeffs.json` の再生成は [scripts/generate_coeffs.js](./scripts/generate_coeffs.js) で行います（`node scripts/generate_coeffs.js` または `npm run generate:coeffs`）。CI ではこのスクリプトの出力が `coeffs.json` と一致することと、`scripts/verify_coeffs.py --test` による理論特性との誤差検証を実行しています。
 
 ### WebAudio API実装
 
 ```javascript
-const sr = audioContext.sampleRate;  // 44100 or 48000
-const c = coeffs[sr];
+import { designG227Filter } from './g227-filter.js';
+
+const sr = audioContext.sampleRate;
+const filter = designG227Filter(sr);
 
 // IIRフィルタ (4次)
-const iirFilter = audioContext.createIIRFilter(c.iir.num, c.iir.den);
+const iirFilter = audioContext.createIIRFilter(filter.iir.num, filter.iir.den);
 
 // FIRフィルタ (畳み込み)
+const firBuffer = audioContext.createBuffer(1, filter.fir.length, sr);
+firBuffer.getChannelData(0).set(filter.fir);
 const firFilter = audioContext.createConvolver();
-// c.fir をインパルス応答として設定
+firFilter.normalize = false;
+firFilter.buffer = firBuffer;
 ```
 
-この2段階のフィルタリングにより、ITU-T G.227の理論特性を高精度で実現しています。
+この2段階のフィルタリングと Parseval の定理に基づく正規化係数（`filter.normalizationFactor`）により、ITU-T G.227の理論特性を高精度で実現しています。
+
+## 開発・テスト
+
+```bash
+# ローカルサーバ起動
+npm run serve
+
+# ユニットテスト (Node.js)
+npm run test:unit
+
+# 全テスト (ユニットテスト + Playwright E2E / OfflineAudioContext 検証)
+npm test
+
+# coeffs.json の再生成
+npm run generate:coeffs
+```
 
 ## 参考資料
 
  * <a href="https://www.tele.soumu.go.jp/resource/j/equ/tech/betu/35.pdf">別表第三十五 証明規則第２条第１項第12号に掲げる無線設備の試験方法</a> (アマチュア無線機の試験方法)
  * <a href="https://www.itu.int/rec/T-REC-G.227-198811-I/en">ITU-T Recommendation G.227</a>
-

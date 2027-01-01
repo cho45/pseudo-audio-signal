@@ -1,14 +1,13 @@
 <!DOCTYPE html>
-<html>
+<html lang="ja">
 	<head>
 		<meta charset="utf-8"/>
-		<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+		<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 
 		<title>ITU-T G.227準拠 疑似音声発生器</title>
 
-		<link rel="stylesheet" href="//fonts.googleapis.com/css?family=Roboto:400,500,700,400italic|Material+Icons">
+		<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:400,500,700,400italic">
 
-		<link rev="made" href="mailto:cho45@lowreal.net"/>
 		<link rel="shortcut icon" href="/favicon.ico" type="image/x-icon"/>
 		<style>
 			html, body {
@@ -35,7 +34,7 @@
                 width: 100%;
                 max-width: 600px;
                 height: 320px;
-                margin: 24px 0 0 0;
+                margin: 0;
                 background: #e3eaf2;
                 border-radius: 12px;
                 box-shadow: 0 2px 8px rgba(0,0,0,0.06);
@@ -114,6 +113,92 @@
                 border-radius: 6px;
             }
             
+            .rms-highlight.clipping {
+                color: #c62828;
+                background: rgba(211, 47, 47, 0.14);
+            }
+            .rms-dbfs {
+                font-size: 0.7em;
+                font-weight: 500;
+                opacity: 0.85;
+            }
+            .rms-voltage {
+                font-size: 0.75em;
+                font-weight: 600;
+                color: #0d47a1;
+            }
+            .spectrum-header {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                margin-top: 1.5em;
+                margin-bottom: 0.5em;
+            }
+            .spectrum-title {
+                font-size: 0.95em;
+                font-weight: 500;
+                color: #1976d2;
+            }
+            .secondary-btn {
+                background: #fff;
+                color: #1976d2;
+                border: 1px solid #90caf9;
+                border-radius: 6px;
+                padding: 0.3em 0.9em;
+                font-size: 0.85rem;
+                font-weight: 500;
+                margin: 0;
+                cursor: pointer;
+                transition: background 0.2s, border-color 0.2s;
+            }
+            .secondary-btn:hover:not(:disabled) {
+                background: #e3f2fd;
+                border-color: #1976d2;
+            }
+            .secondary-btn:disabled {
+                opacity: 0.45;
+                cursor: not-allowed;
+            }
+            .calibration-section {
+                margin-top: 1.5em;
+                font-size: 0.9em;
+            }
+            .calibration-panel {
+                margin-top: 0.8em;
+                padding: 1em 1.2em;
+                background: #f9fbfd;
+                border: 1px solid #e3eaf2;
+                border-radius: 8px;
+            }
+            .calibration-row {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 0.6em 1em;
+            }
+            .calibration-row label {
+                margin-right: 0;
+                font-size: 0.92em;
+            }
+            .calibration-row input[type="number"] {
+                width: 5.5em;
+                margin-right: 0.2em;
+            }
+            .calibration-note {
+                margin: 0.6em 0 0 0;
+                font-size: 0.85em;
+                color: #666;
+            }
+            .warning-banner {
+                background: #ffebee;
+                color: #b71c1c;
+                border: 1px solid #ef9a9a;
+                border-radius: 6px;
+                padding: 0.65em 1em;
+                margin: 0.8em 0;
+                font-size: 0.92em;
+                font-weight: 500;
+            }
             .data-label {
                 color: #1976d2;
                 font-weight: bold;
@@ -343,7 +428,7 @@
                     max-width: 98vw;
                     padding: 10vw 2vw 2vw 2vw;
                 }
-                #canvas {
+                .canvas {
                     height: 40vw;
                     min-height: 180px;
                 }
@@ -373,7 +458,7 @@
 							<h3 id="level-controls-heading" class="sr-only">レベル設定</h3>
 							<div class="gain-group">
 								<label for="gainValue">Gain (dB)</label>
-								<input id="gainValue" type="number" min="-100.0" max="0.0" step="0.1" v-model="gainValue"
+								<input id="gainValue" type="number" min="-100.0" max="0.0" step="0.1" v-model.number="gainValue"
 									aria-describedby="gain-description">
 								<span>dB</span>
 							</div>
@@ -382,7 +467,7 @@
 									aria-describedby="offset-description">
 								F3E, F1E, G1E 用:+10dB
 							</label>
-							<p id="gain-description" style="margin: 0.5em 0 0 0; font-size: 0.85em; color: #666;">0dBが最大出力、マイナス値で減衰</p>
+							<p id="gain-description" style="margin: 0.5em 0 0 0; font-size: 0.85em; color: #666;">0dBはRMS=1.0基準（マイナス値で減衰）。正弦波は-3dB超、ノイズ系は-12dB超でクリッピング注意</p>
 						</div>
 					</div>
 					
@@ -406,7 +491,7 @@
 							</div>
 							<div v-show="waveType === 'sineCustom'" class="custom-freq-input">
 								<label for="customFreq">周波数 (Hz):</label>
-								<input id="customFreq" type="number" min="20" max="20000" step="1" v-model="customFreq">
+								<input id="customFreq" type="number" min="20" max="20000" step="1" v-model.number="customFreq">
 								<span>Hz</span>
 								<span style="font-size: 0.8em; color: #666; margin-left: 0.5rem;">(20-20000Hz)</span>
 							</div>
@@ -423,30 +508,62 @@
 				<div id="gain-status" aria-live="polite" class="sr-only">
 					現在のゲイン: {{ gainValue }} dB
 				</div>
-				<div id="measurement-status" aria-live="polite" class="sr-only">
-					RMS値: {{ rms.toFixed(3) }}
+
+				<div v-if="lowSampleRateWarning" class="warning-banner sr-warning" role="alert">
+					サンプルレートが低すぎます ({{ sampleRate }}Hz): ITU-T G.227 (50Hz–10kHz) の再現には 20kHz 以上が必要です
+				</div>
+				<div v-if="isClipping" class="warning-banner clip-warning" role="alert">
+					クリッピング検出 (ピーク &ge; 1.0 / 0 dBFS超過): ゲインを下げてください
 				</div>
 				
 				<section aria-labelledby="measurements-heading">
 					<h2 id="measurements-heading" class="sr-only">測定値</h2>
 					<div class="data-values" aria-label="測定値表示">
-						<div class="rms-highlight">RMS: {{ rmsMovingAvg.toFixed(5) }} (avg)</div>
+						<div class="rms-highlight" :class="{ clipping: isClipping }">RMS: {{ rmsMovingAvg.toFixed(5) }} (avg) <span class="rms-dbfs">({{ rmsDbfs }} dBFS)</span><span v-if="isCalibrated" class="rms-voltage"> / {{ measuredVoltageDisplay }}</span></div>
 						<span class="data-label">rms:</span> <span class="data-value">{{ rms.toFixed(5) }}</span>
 						<span class="data-label">avg:</span> <span class="data-value">{{ avg.toFixed(5) }}</span>
-						<span class="data-label">peak:</span> <span class="data-value">{{ peak.toFixed(5) }}</span>
+						<span class="data-label">peak:</span> <span class="data-value">{{ peak.toFixed(5) }} ({{ peakDbfs }} dBFS)</span>
+						<span class="data-label">crest:</span> <span class="data-value">{{ crestFactorDisplay }}</span>
 						<span class="data-label">rate:</span> <span class="data-value">{{ gainValueRate.toFixed(5) }}</span>
+						<span class="data-label">sampleRate:</span> <span class="data-value">{{ sampleRate ? sampleRate + ' Hz' : '---' }}</span>
+						<span class="data-label">filter:</span> <span class="data-value">{{ filterInfo || '---' }}</span>
+						<template v-if="isCalibrated">
+							<span class="data-label">est. Vrms:</span> <span class="data-value">{{ measuredVoltageDisplay }} (設定目標: {{ targetVoltageDisplay }})</span>
+						</template>
 					</div>
 				</section>
 				
 				<section aria-labelledby="spectrum-heading">
 					<h2 id="spectrum-heading" class="sr-only">周波数スペクトラム</h2>
-					<div class="canvas" role="img" aria-label="周波数スペクトラム表示。現在の音声信号の周波数成分をグラフで表示。横軸は周波数（Hz）、縦軸は音圧レベル（dB）。">
-						<canvas ref="spectrumGrid" width="1200" height="1024" aria-hidden="true"></canvas>
-						<canvas ref="spectrum" width="1200" height="1024" aria-hidden="true"></canvas>
+					<div class="spectrum-header">
+						<span class="spectrum-title">周波数スペクトラム (20Hz – 20kHz)</span>
+						<button type="button" class="secondary-btn peak-reset-btn" @click="resetPeakHold" :disabled="!isStarted">ピークホールドリセット</button>
+					</div>
+					<div class="canvas" role="img" aria-label="周波数スペクトラム表示。20Hz〜20kHzの対数軸で現在の音声信号の周波数成分とITU-T G.227理論曲線を表示。">
+						<canvas ref="spectrumGrid" width="1200" height="640" aria-hidden="true"></canvas>
+						<canvas ref="spectrum" width="1200" height="640" aria-hidden="true"></canvas>
 					</div>
 				</section>
 			</main>
-			<details style="margin-top: 2em; font-size: 0.9em;">
+			<details class="calibration-section">
+				<summary style="cursor: pointer; color: #1976d2; font-weight: 500;">基準電圧校正（任意）</summary>
+				<div class="calibration-panel">
+					<div class="calibration-row">
+						<label for="calRefGainDb">基準ゲイン:</label>
+						<input id="calRefGainDb" type="number" min="-100" max="0" step="0.1" v-model.number="calRefGainDb">
+						<span>dBFS =</span>
+						<label for="calRefVoltageMv" class="sr-only">実測電圧 (mVrms)</label>
+						<input id="calRefVoltageMv" type="number" min="0" step="0.1" placeholder="例: 100" v-model.number="calRefVoltageMv">
+						<span>mVrms</span>
+						<button type="button" class="secondary-btn cal-clear-btn" @click="clearCalibration">クリア</button>
+					</div>
+					<p class="calibration-note">
+						例: 1000Hz正弦波 -20dB 出力時にオシロ/AC電圧計で 100mVrms を測定した場合、-20 dBFS = 100 mVrms を入力。
+						<span v-if="isCalibrated">現在の設定目標出力: <strong>{{ targetVoltageDisplay }}</strong></span>
+					</p>
+				</div>
+			</details>
+			<details style="margin-top: 1.5em; font-size: 0.9em;">
 				<summary style="cursor: pointer; color: #1976d2; font-weight: 500;">キーボードショートカット</summary>
 				<div style="margin-top: 1em; padding: 1em; background: #f9f9f9; border-radius: 8px;">
 					<ul style="margin: 0; padding-left: 1.5em; line-height: 1.6;">
@@ -459,6 +576,7 @@
 						<li><strong>5キー</strong>: カスタム正弦波</li>
 						<li><strong>Fキー</strong>: 周波数入力フィールドにフォーカス（カスタム正弦波選択時）</li>
 						<li><strong>O / +キー</strong>: +10dBオフセット切り替え</li>
+						<li><strong>Rキー</strong>: ピークホールドリセット</li>
 					</ul>
 				</div>
 			</details>
