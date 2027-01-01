@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import {
 	SPECTRUM_F_MIN,
 	SPECTRUM_F_MAX,
@@ -174,7 +175,7 @@ test('coeffs.json matches designG227Filter and scripts/generate_coeffs.js output
 	try {
 		execFileSync(
 			process.execPath,
-			[new URL('../scripts/generate_coeffs.js', import.meta.url).pathname, '--output', tmpOut],
+			[fileURLToPath(new URL('../scripts/generate_coeffs.js', import.meta.url)), '--output', tmpOut],
 			{ stdio: 'pipe' }
 		);
 		const generatedText = fs.readFileSync(tmpOut, 'utf8');

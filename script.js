@@ -755,10 +755,10 @@ const appOptions = {
 		if (typeof ResizeObserver === 'function' && this.$refs.spectrumGrid) {
 			this._resizeObserver = new ResizeObserver(handleResize);
 			this._resizeObserver.observe(this.$refs.spectrumGrid);
-		} else {
-			this._onWindowResize = handleResize;
-			window.addEventListener('resize', this._onWindowResize);
 		}
+		// ズームやモニタ移動による devicePixelRatio 変化にも追従するため併用
+		this._onWindowResize = handleResize;
+		window.addEventListener('resize', this._onWindowResize);
 
 		// 保存された校正値を復元
 		try {

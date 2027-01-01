@@ -23,9 +23,9 @@ OUTPUT_PATH = os.path.join(SCRIPT_DIR, 'verification_result.png')
 
 # RMSE 基準値 (dB) - README記載値にマージンを加えた値
 THRESHOLDS = {
-    'full_band': 0.030,   # README: 0.025 dB
-    'g227_fig2': 0.010,   # README: 0.008 dB
-    'telephone': 0.010,   # README: 0.007 dB
+    'full_band': 0.030,   # README: 0.024 dB
+    'g227_fig2': 0.010,   # README: 0.003 dB
+    'telephone': 0.010,   # README: 0.002 dB
 }
 
 
