@@ -280,7 +280,7 @@ test.describe('疑似音声発生器', () => {
       const crestValue = page.locator('.data-label', { hasText: /^crest:$/ }).locator('+ .data-value');
 
       await expect(srValue).toHaveText(/^\d+ Hz$/);
-      await expect(filterValue).toContainText('4次IIR + 97tap FIR');
+      await expect(filterValue).toContainText('2次IIR×2(SOS) + 97tap FIR');
       await expect(peakValue).toContainText('dBFS');
 
       const sineCrestText = await crestValue.textContent();
@@ -596,7 +596,7 @@ test.describe('疑似音声発生器', () => {
   });
 
   test.describe('OfflineAudioContext によるブラウザ実フィルタ特性検証', () => {
-    for (const sr of [44100, 48000, 96000]) {
+    for (const sr of [44100, 48000, 96000, 192000]) {
       test(`${sr}Hz で G.227 理論特性と正規化エネルギーが一致すること`, async ({ page }) => {
         const result = await page.evaluate(async (sampleRate) => {
           const { designG227Filter, evalG227Gain } = await import('/g227-filter.js');
@@ -610,7 +610,8 @@ test.describe('疑似音声発生器', () => {
           const src = offline.createBufferSource();
           src.buffer = impulse;
 
-          const iir = offline.createIIRFilter(filter.iir.num, filter.iir.den);
+          const iir1 = offline.createIIRFilter(filter.sos[0].num, filter.sos[0].den);
+          const iir2 = offline.createIIRFilter(filter.sos[1].num, filter.sos[1].den);
 
           const firBuf = offline.createBuffer(1, filter.fir.length, sampleRate);
           const firCh = firBuf.getChannelData(0);
@@ -621,8 +622,9 @@ test.describe('疑似音声発生器', () => {
           conv.normalize = false;
           conv.buffer = firBuf;
 
-          src.connect(iir);
-          iir.connect(conv);
+          src.connect(iir1);
+          iir1.connect(iir2);
+          iir2.connect(conv);
           conv.connect(offline.destination);
           src.start(0);
 

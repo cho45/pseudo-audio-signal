@@ -88,12 +88,18 @@ uv run --python 3.12 --with numpy --with scipy --with matplotlib scripts/fir_opt
 ```json
 {
   "44100": {
-    "iir": { "num": [...], "den": [...] },
+    "sos": [
+      { "num": [...], "den": [...] },
+      { "num": [...], "den": [...] }
+    ],
     "fir": [...],
     "normalization_factor": 6.697701437634263
   },
   "48000": {
-    "iir": { "num": [...], "den": [...] },
+    "sos": [
+      { "num": [...], "den": [...] },
+      { "num": [...], "den": [...] }
+    ],
     "fir": [...],
     "normalization_factor": 6.987579969828808
   }

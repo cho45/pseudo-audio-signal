@@ -11,6 +11,7 @@ import {
 	evalG227Gain,
 	evalG227RelativeLossDb,
 	evalPolyMag,
+	evalSosMag,
 	besselI0,
 	designG227Filter,
 	freqToX,
@@ -24,22 +25,29 @@ import {
 	calcCalibratedVoltageMv,
 } from '../measurement-utils.js';
 
-function runCascadeImpulse(iir, fir, length = 4096) {
-	const num = iir.num;
-	const den = iir.den;
-	const yIir = new Float64Array(length);
-	for (let n = 0; n < length; n++) {
-		let acc = n < num.length ? num[n] : 0;
-		for (let k = 1; k < den.length; k++) {
-			if (n - k >= 0) acc -= den[k] * yIir[n - k];
+function runCascadeImpulse(sos, fir, length = 4096) {
+	let sig = new Float64Array(length);
+	sig[0] = 1.0;
+	for (const sec of sos) {
+		const { num, den } = sec;
+		const next = new Float64Array(length);
+		for (let n = 0; n < length; n++) {
+			let acc = 0;
+			for (let k = 0; k < num.length; k++) {
+				if (n - k >= 0) acc += num[k] * sig[n - k];
+			}
+			for (let k = 1; k < den.length; k++) {
+				if (n - k >= 0) acc -= den[k] * next[n - k];
+			}
+			next[n] = acc;
 		}
-		yIir[n] = acc;
+		sig = next;
 	}
 	const y = new Float64Array(length);
 	for (let n = 0; n < length; n++) {
 		let acc = 0;
 		for (let k = 0; k < fir.length; k++) {
-			if (n - k >= 0) acc += fir[k] * yIir[n - k];
+			if (n - k >= 0) acc += fir[k] * sig[n - k];
 		}
 		y[n] = acc;
 	}
@@ -78,9 +86,12 @@ for (const sr of [32000, 44100, 48000, 88200, 96000, 192000]) {
 		const res = designG227Filter(sr);
 		assert.equal(res.sampleRate, sr);
 		assert.equal(res.fir.length, 97);
-		assert.equal(res.iir.num.length, 5);
-		assert.equal(res.iir.den.length, 5);
-		assert.equal(res.iir.den[0], 1);
+		assert.equal(res.sos.length, 2);
+		for (const sec of res.sos) {
+			assert.equal(sec.num.length, 3);
+			assert.equal(sec.den.length, 3);
+			assert.equal(sec.den[0], 1);
+		}
 
 		// Type-I exact symmetry
 		for (let i = 0; i < 48; i++) {
@@ -102,7 +113,7 @@ for (const sr of [32000, 44100, 48000, 88200, 96000, 192000]) {
 		for (let f = 50; f <= 10000; f += step) {
 			const w = (2 * Math.PI * f) / sr;
 			const hTheory = evalG227Gain(f);
-			const hIir = evalPolyMag(res.iir.num, w) / evalPolyMag(res.iir.den, w);
+			const hIir = evalSosMag(res.sos, w);
 			const hFir = evalPolyMag(res.fir, w);
 			const hActual = hIir * hFir;
 			const errDb = 20 * Math.log10(hActual / hTheory);
@@ -136,7 +147,7 @@ for (const sr of [32000, 44100, 48000, 88200, 96000, 192000]) {
 		assert.ok(Math.abs(powerErrTelDb) < 0.02, `Tel power error too high: ${powerErrTelDb}`);
 
 		// Time-domain stability & RMS normalization (Parseval check)
-		const impulseResp = runCascadeImpulse(res.iir, res.fir, 4096);
+		const impulseResp = runCascadeImpulse(res.sos, res.fir, 4096);
 		assert.ok(Math.abs(impulseResp[4095]) < 1e-6, `Impulse response tail not decayed: ${impulseResp[4095]}`);
 
 		let energy = 0;
@@ -151,6 +162,39 @@ for (const sr of [32000, 44100, 48000, 88200, 96000, 192000]) {
 	});
 }
 
+test('SOS keeps float32 quantization error minimal at 192kHz and balances inter-stage gain', () => {
+	const res192 = designG227Filter(192000);
+	const sosF32 = res192.sos.map((sec) => ({
+		num: Array.from(new Float32Array(sec.num)),
+		den: Array.from(new Float32Array(sec.den)),
+	}));
+
+	let maxF32ErrDb = 0;
+	for (let f = 50; f <= 10000; f += 10) {
+		const w = (2 * Math.PI * f) / 192000;
+		const h64 = evalSosMag(res192.sos, w);
+		const h32 = evalSosMag(sosF32, w);
+		const errDb = Math.abs(20 * Math.log10(h32 / h64));
+		if (errDb > maxF32ErrDb) maxF32ErrDb = errDb;
+	}
+	assert.ok(maxF32ErrDb < 0.01, `192kHz SOS float32 error too high: ${maxF32ErrDb.toFixed(6)} dB`);
+
+	for (const sr of [48000, 192000]) {
+		const res = designG227Filter(sr);
+		let max1 = 0;
+		let max2 = 0;
+		for (let f = 10; f <= 10000; f += 10) {
+			const w = (2 * Math.PI * f) / sr;
+			const g1 = evalPolyMag(res.sos[0].num, w) / evalPolyMag(res.sos[0].den, w);
+			const g2 = evalPolyMag(res.sos[1].num, w) / evalPolyMag(res.sos[1].den, w);
+			if (g1 > max1) max1 = g1;
+			if (g2 > max2) max2 = g2;
+		}
+		assert.ok(max1 >= 1.5 && max1 <= 2.5, `sr=${sr}Hz sos[0] max gain out of range: ${max1}`);
+		assert.ok(max2 >= 0.3 && max2 <= 0.7, `sr=${sr}Hz sos[1] max gain out of range: ${max2}`);
+	}
+});
+
 test('coeffs.json matches designG227Filter and scripts/generate_coeffs.js output', () => {
 	const coeffsPath = new URL('../coeffs.json', import.meta.url);
 	const expectedText = fs.readFileSync(coeffsPath, 'utf8');
@@ -159,9 +203,12 @@ test('coeffs.json matches designG227Filter and scripts/generate_coeffs.js output
 	for (const sr of [44100, 48000]) {
 		const res = designG227Filter(sr);
 		const ref = coeffs[String(sr)];
-		for (let i = 0; i < 5; i++) {
-			assert.ok(Math.abs(res.iir.num[i] - ref.iir.num[i]) < 1e-12);
-			assert.ok(Math.abs(res.iir.den[i] - ref.iir.den[i]) < 1e-12);
+		assert.equal(ref.sos.length, res.sos.length);
+		for (let s = 0; s < res.sos.length; s++) {
+			for (let i = 0; i < 3; i++) {
+				assert.ok(Math.abs(res.sos[s].num[i] - ref.sos[s].num[i]) < 1e-12);
+				assert.ok(Math.abs(res.sos[s].den[i] - ref.sos[s].den[i]) < 1e-12);
+			}
 		}
 		assert.equal(ref.fir.length, res.fir.length);
 		for (let i = 0; i < res.fir.length; i++) {
@@ -183,14 +230,17 @@ test('coeffs.json matches designG227Filter and scripts/generate_coeffs.js output
 		for (const key of Object.keys(coeffs)) {
 			const gen = generated[key];
 			const exp = coeffs[key];
-			assert.equal(gen.iir.num.length, exp.iir.num.length);
-			assert.equal(gen.iir.den.length, exp.iir.den.length);
+			assert.equal(gen.sos.length, exp.sos.length);
 			assert.equal(gen.fir.length, exp.fir.length);
-			for (let i = 0; i < exp.iir.num.length; i++) {
-				assert.ok(Math.abs(gen.iir.num[i] - exp.iir.num[i]) < 1e-12);
-			}
-			for (let i = 0; i < exp.iir.den.length; i++) {
-				assert.ok(Math.abs(gen.iir.den[i] - exp.iir.den[i]) < 1e-12);
+			for (let s = 0; s < exp.sos.length; s++) {
+				assert.equal(gen.sos[s].num.length, exp.sos[s].num.length);
+				assert.equal(gen.sos[s].den.length, exp.sos[s].den.length);
+				for (let i = 0; i < exp.sos[s].num.length; i++) {
+					assert.ok(Math.abs(gen.sos[s].num[i] - exp.sos[s].num[i]) < 1e-12);
+				}
+				for (let i = 0; i < exp.sos[s].den.length; i++) {
+					assert.ok(Math.abs(gen.sos[s].den[i] - exp.sos[s].den[i]) < 1e-12);
+				}
 			}
 			for (let i = 0; i < exp.fir.length; i++) {
 				assert.ok(Math.abs(gen.fir[i] - exp.fir[i]) < 1e-12);

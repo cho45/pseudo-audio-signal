@@ -29,7 +29,7 @@ THRESHOLDS = {
 }
 
 
-def evaluate_performance(sr, iir_num, iir_den, fir_coeffs):
+def evaluate_performance(sr, sos, fir_coeffs):
     # ITU-T G.227 Theory
     f_m = np.linspace(10, sr/2, 2**15)
     p = 1j * f_m / 1000
@@ -37,8 +37,11 @@ def evaluate_performance(sr, iir_num, iir_den, fir_coeffs):
     denominator = 400 + 4001*p**2 + p**4 + p*(36040 + 130*p**2)
     h_theory = np.abs(denominator / numerator)  # G.227 loss inverse
 
-    # Actual Filter Response
-    w, h_iir = signal.freqz(iir_num, iir_den, worN=f_m, fs=sr)
+    # Actual Filter Response (SOS cascade * FIR)
+    h_iir = np.ones_like(f_m, dtype=np.complex128)
+    for sec in sos:
+        _, h_sec = signal.freqz(sec['num'], sec['den'], worN=f_m, fs=sr)
+        h_iir *= h_sec
     _, h_fir = signal.freqz(fir_coeffs, [1], worN=f_m, fs=sr)
     h_actual = np.abs(h_iir * h_fir)
 
@@ -63,9 +66,12 @@ def evaluate_performance(sr, iir_num, iir_den, fir_coeffs):
     return result
 
 
-def calculate_normalization_factor(iir_num, iir_den, fir_coeffs):
+def calculate_normalization_factor(sos, fir_coeffs):
     """周波数応答から正規化係数を計算（台形則による Parseval 積分）"""
-    _, h_iir = signal.freqz(iir_num, iir_den, worN=32769, include_nyquist=True)
+    h_iir = np.ones(32769, dtype=np.complex128)
+    for sec in sos:
+        _, h_sec = signal.freqz(sec['num'], sec['den'], worN=32769, include_nyquist=True)
+        h_iir *= h_sec
     _, h_fir = signal.freqz(fir_coeffs, [1], worN=32769, include_nyquist=True)
     h_combined = h_iir * h_fir
     weights = np.ones(len(h_combined))
@@ -83,15 +89,14 @@ def run_test(coeffs):
     for sr_str in ["44100", "48000"]:
         sr = int(sr_str)
         c = coeffs[sr_str]
-        result = evaluate_performance(sr, c['iir']['num'], c['iir']['den'], c['fir'])
+        result = evaluate_performance(sr, c['sos'], c['fir'])
 
         print(f"Sampling Rate: {sr} Hz")
 
         # 正規化係数の検証
         stored_factor = c['normalization_factor']
         calculated_factor = calculate_normalization_factor(
-            np.array(c['iir']['num']),
-            np.array(c['iir']['den']),
+            c['sos'],
             np.array(c['fir'])
         )
         factor_diff = abs(stored_factor - calculated_factor)
@@ -123,7 +128,7 @@ def run_report(coeffs):
     for sr_str in ["44100", "48000"]:
         sr = int(sr_str)
         c = coeffs[sr_str]
-        result = evaluate_performance(sr, c['iir']['num'], c['iir']['den'], c['fir'])
+        result = evaluate_performance(sr, c['sos'], c['fir'])
 
         full = result['full_band']
         g227 = result['g227_fig2']
@@ -134,8 +139,7 @@ def run_report(coeffs):
         # 正規化係数の検証
         stored_factor = c['normalization_factor']
         calculated_factor = calculate_normalization_factor(
-            np.array(c['iir']['num']),
-            np.array(c['iir']['den']),
+            c['sos'],
             np.array(c['fir'])
         )
         print(f"  Normalization factor: {stored_factor:.6f}")

@@ -30,7 +30,7 @@ WebAudio で音声を生成しています。白色雑音を生成するため�
 
 <img src="./docs/G.227-curve.png">
 
-ITU-T G.227 記載のアナログフィルタを双一次変換してデジタルIIRフィルタ（4次）とし、さらに97タップの対称FIRフィルタで補正しています。設計手法の検証は Jupyter Notebook で行い、同じアルゴリズムを [g227-filter.js](./g227-filter.js) に実装してブラウザ実行時に `AudioContext.sampleRate` に応じて係数を動的生成しています。
+ITU-T G.227 記載のアナログフィルタを厳密に因数分解し、双一次変換による2次セクション（SOS）×2段のデジタルIIRフィルタと97タップの対称FIRフィルタで補正しています。設計手法の検証は Jupyter Notebook で行い、同じアルゴリズムを [g227-filter.js](./g227-filter.js) に実装してブラウザ実行時に `AudioContext.sampleRate` に応じて係数を動的生成しています。
 
 理論特性に対する誤差（RMSE）:
 
@@ -55,11 +55,11 @@ ITU-T G.227 記載のアナログフィルタを双一次変換してデジタ�
 ### 信号処理フロー
 
 ```
-White Noise → IIR Filter → FIR Filter → Gain Normalization → Output
-Generator      (4th order)   (97 taps)    (RMS = 1.0 ref)
-   |               |             |               |
-AudioWorklet   filter.iir    filter.fir   filter.normalizationFactor
-                     └──── g227-filter.js ────┘
+White Noise → SOS IIR Filter → FIR Filter → Gain Normalization → Output
+Generator     (2nd x 2 stages)   (97 taps)    (RMS = 1.0 ref)
+   |                |                |               |
+AudioWorklet   filter.sos       filter.fir   filter.normalizationFactor
+                      └──── g227-filter.js ────┘
 ```
 
 ### 雑音発生方式
@@ -75,7 +75,10 @@ AudioWorklet   filter.iir    filter.fir   filter.normalizationFactor
 ```json
 {
   "44100": {
-    "iir": { "num": [...], "den": [...] },
+    "sos": [
+      { "num": [...], "den": [...] },
+      { "num": [...], "den": [...] }
+    ],
     "fir": [...],
     "normalization_factor": 6.697701437634263
   },
@@ -93,8 +96,9 @@ import { designG227Filter } from './g227-filter.js';
 const sr = audioContext.sampleRate;
 const filter = designG227Filter(sr);
 
-// IIRフィルタ (4次)
-const iirFilter = audioContext.createIIRFilter(filter.iir.num, filter.iir.den);
+// IIRフィルタ (2次セクション SOS × 2段)
+const iirFilter1 = audioContext.createIIRFilter(filter.sos[0].num, filter.sos[0].den);
+const iirFilter2 = audioContext.createIIRFilter(filter.sos[1].num, filter.sos[1].den);
 
 // FIRフィルタ (畳み込み)
 const firBuffer = audioContext.createBuffer(1, filter.fir.length, sr);
