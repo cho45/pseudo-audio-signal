@@ -106,7 +106,7 @@ $$
 
 ### 最終出力
 
-この手法を採用し、[g227-filter.js](../g227-filter.js) でブラウザ実行時に任意サンプルレートのフィルタ係数を動的生成している。実装では高サンプルレート時の数値安定性（float32 係数感度の低減）のため、4次双一次 IIR を 2次セクション（SOS）×2段に因数分解して直列接続している。検証・参照用の `coeffs.json` は `scripts/generate_coeffs.js`（および互換スクリプト `scripts/generate_coeffs.py`）で生成している。
+この手法を採用し、[g227-filter.js](../g227-filter.js) でブラウザ実行時に任意サンプルレートのフィルタ係数を動的生成している。実装では高サンプルレート時の数値安定性（float32 係数感度の低減）のため、4次双一次 IIR を 2次セクション（SOS）×2段に因数分解して直列接続している。係数の理論特性検証は `scripts/generate_coeffs.js --stdout` の出力を `scripts/verify_coeffs.py --test --input -` にパイプで渡して行う。
 
 ---
 

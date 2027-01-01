@@ -70,23 +70,11 @@ AudioWorklet   filter.sos       filter.fir   filter.normalizationFactor
 
 実行時は [g227-filter.js](./g227-filter.js) の `designG227Filter(audioContext.sampleRate)` によって、44.1k / 48k / 88.2k / 96k / 192kHz など任意のサンプルレートに対応する係数をその場で算出します。
 
-リポジトリ内の `coeffs.json` は検証・参照用に `44100Hz` / `48000Hz` の出力を保持しています：
+`coeffs.json` はリポジトリには含めず、必要に応じて [scripts/generate_coeffs.js](./scripts/generate_coeffs.js) で生成します（`npm run generate:coeffs` または `--stdout`）。CI では以下のようにパイプで直接 `scripts/verify_coeffs.py --test --input -` に渡して理論特性との誤差を検証しています：
 
-```json
-{
-  "44100": {
-    "sos": [
-      { "num": [...], "den": [...] },
-      { "num": [...], "den": [...] }
-    ],
-    "fir": [...],
-    "normalization_factor": 6.697701437634263
-  },
-  "48000": { ... }
-}
+```bash
+node scripts/generate_coeffs.js --stdout | uv run --python 3.12 --with numpy --with scipy scripts/verify_coeffs.py --test --input -
 ```
-
-`coeffs.json` の再生成は [scripts/generate_coeffs.js](./scripts/generate_coeffs.js) で行います（`node scripts/generate_coeffs.js` または `npm run generate:coeffs`）。CI ではこのスクリプトの出力が `coeffs.json` と一致することと、`scripts/verify_coeffs.py --test` による理論特性との誤差検証を実行しています。
 
 ### WebAudio API実装
 
@@ -122,7 +110,7 @@ npm run test:unit
 # 全テスト (ユニットテスト + Playwright E2E / OfflineAudioContext 検証)
 npm test
 
-# coeffs.json の再生成
+# coeffs.json のローカル生成（必要な場合のみ / gitignore 対象）
 npm run generate:coeffs
 
 # WAV ファイルの生成 (例: 48kHz / 60秒 / -20dB / 24bit)

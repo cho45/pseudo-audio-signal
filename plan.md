@@ -26,9 +26,10 @@
   - Google Fonts URL に含まれていない `'Roboto Mono'` の指定を整理する
 - [ ] **`analyser.smoothingTimeConstant` の明示設定 (`script.js`)**
   - `calcAnalyserG227ExpectedDb()` の前提である `smoothingTimeConstant = 0.8` を明示設定し、ブラウザ既定値への暗黙依存を排除する
-- [ ] **CI 検証と旧スクリプトの整合 (`.github/workflows/ci.yml` / `scripts/`)**
-  - `verify-coeffs` ジョブが `generate_coeffs.js` で `coeffs.json` を上書きしてから検証しているため、コミット済み `coeffs.json` の陳腐化を検出できるよう `git diff --exit-code coeffs.json` を追加する（またはアプリ未使用となった `coeffs.json` の配置・管理方法を見直す）
-  - 旧設計式（`np.concatenate` + DC 正規化 `fir / np.sum(fir)`）のまま残っている `scripts/fir_optimization_analysis.py` を現在のエネルギーマッチング正規化と同期、またはアーカイブ扱いと明記する
+- [x] **CI 検証と旧スクリプトの整合 (`.github/workflows/ci.yml` / `scripts/`)**
+  - `coeffs.json` と二重実装の `scripts/generate_coeffs.py` をリポジトリから削除し、`.gitignore` へ追加
+  - `scripts/generate_coeffs.js --stdout` → `scripts/verify_coeffs.py --test --input -` のパイプ連携に変更（`verify_coeffs.py` / `calculate_power_error.py` も `coeffs.json` 不在時に自動で JS 生成を実行）
+  - 旧設計式（`np.concatenate` + DC 正規化 `fir / np.sum(fir)`）のままの `scripts/fir_optimization_analysis.py` はアーカイブ扱いと明記し、`coeffs.json` 不在時フォールバックを追加
 
 ---
 
