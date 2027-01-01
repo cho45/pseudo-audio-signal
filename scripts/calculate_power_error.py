@@ -34,9 +34,12 @@ def calc_g227_response(f):
 
 def calc_actual_response(coeffs, sr, f, include_fir=True):
     """実装の周波数応答を計算"""
-    # IIRの周波数応答
+    # SOS IIRの周波数応答
     w = 2 * np.pi * f / sr
-    _, h_iir = signal.freqz(coeffs['iir']['num'], coeffs['iir']['den'], worN=w)
+    h_iir = np.ones_like(w, dtype=np.complex128)
+    for sec in coeffs['sos']:
+        _, h_sec = signal.freqz(sec['num'], sec['den'], worN=w)
+        h_iir *= h_sec
 
     if include_fir:
         # FIRの周波数応答

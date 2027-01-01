@@ -32,7 +32,7 @@ const coeffs = {};
 for (const sr of SAMPLE_RATES) {
 	const filter = designG227Filter(sr);
 	coeffs[String(sr)] = {
-		iir: filter.iir,
+		sos: filter.sos,
 		fir: filter.fir,
 		normalization_factor: filter.normalizationFactor,
 	};

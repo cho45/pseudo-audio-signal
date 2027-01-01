@@ -93,25 +93,34 @@ export function generateSignalSamples({
 			samples[n] = raw[n] * effectiveGainRate;
 		}
 	} else {
-		// pseudoAudio: 4th-order IIR + 97-tap symmetric FIR + Parseval RMS normalization
+		// pseudoAudio: 2次セクション(SOS)×2段 IIR + 97-tap 対称 FIR + Parseval RMS 正規化
 		const filter = designG227Filter(sampleRate);
 		const warmup = Math.max(4096, Math.round(sampleRate * 0.1));
 		const totalLen = warmup + numSamples;
 		const rng = createRng(seed);
 		const raw = generateWhiteNoise(totalLen, rng);
 
-		// 4th-order Direct-Form IIR
-		const b0 = filter.iir.num[0], b1 = filter.iir.num[1], b2 = filter.iir.num[2], b3 = filter.iir.num[3], b4 = filter.iir.num[4];
-		const a1 = filter.iir.den[1], a2 = filter.iir.den[2], a3 = filter.iir.den[3], a4 = filter.iir.den[4];
+		// 数値安定性向上のため 4次直接形ではなく 2次IIR×2段のカスケード(SOS)で処理
+		// （各段の極・零点ペアリングにより段間ゲインを 1 付近に維持: 最大 2.0 / 0.5）
+		const [sec1, sec2] = filter.sos;
+		const s1b0 = sec1.num[0], s1b1 = sec1.num[1], s1b2 = sec1.num[2];
+		const s1a1 = sec1.den[1], s1a2 = sec1.den[2];
+		const s2b0 = sec2.num[0], s2b1 = sec2.num[1], s2b2 = sec2.num[2];
+		const s2a1 = sec2.den[1], s2a2 = sec2.den[2];
 		const yIir = new Float64Array(totalLen);
-		let x1 = 0, x2 = 0, x3 = 0, x4 = 0;
-		let y1 = 0, y2 = 0, y3 = 0, y4 = 0;
+		let s1x1 = 0, s1x2 = 0, s1y1 = 0, s1y2 = 0;
+		let s2x1 = 0, s2x2 = 0, s2y1 = 0, s2y2 = 0;
 		for (let n = 0; n < totalLen; n++) {
 			const x0 = raw[n];
-			const y0 = b0 * x0 + b1 * x1 + b2 * x2 + b3 * x3 + b4 * x4 - a1 * y1 - a2 * y2 - a3 * y3 - a4 * y4;
+			const u0 = s1b0 * x0 + s1b1 * s1x1 + s1b2 * s1x2 - s1a1 * s1y1 - s1a2 * s1y2;
+			s1x2 = s1x1; s1x1 = x0;
+			s1y2 = s1y1; s1y1 = u0;
+
+			const y0 = s2b0 * u0 + s2b1 * s2x1 + s2b2 * s2x2 - s2a1 * s2y1 - s2a2 * s2y2;
+			s2x2 = s2x1; s2x1 = u0;
+			s2y2 = s2y1; s2y1 = y0;
+
 			yIir[n] = y0;
-			x4 = x3; x3 = x2; x2 = x1; x1 = x0;
-			y4 = y3; y3 = y2; y2 = y1; y1 = y0;
 		}
 
 		// Type-I symmetric FIR convolution

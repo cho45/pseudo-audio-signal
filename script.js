@@ -84,7 +84,7 @@ const appOptions = {
 				const filter = designG227Filter(sr);
 				this.normalizationFactor = filter.normalizationFactor;
 				this.sampleRate = sr;
-				this.filterInfo = `4次IIR + ${filter.firLength}tap FIR (動的生成)`;
+				this.filterInfo = `2次IIR×2(SOS) + ${filter.firLength}tap FIR (動的生成)`;
 				this.lowSampleRateWarning = sr < 20000;
 
 				console.log(`Designed G.227 filter for ${sr}Hz (norm: ${filter.normalizationFactor.toFixed(5)})`);
@@ -103,7 +103,11 @@ const appOptions = {
 				this.whitenoiseGain = ctx.createGain();
 				this.whitenoiseGain.gain.value = 0;
 
-				this.iirFilterNode1 = ctx.createIIRFilter(filter.iir.num, filter.iir.den);
+				// 高サンプルレート時の係数感度・float32量子化誤差を抑えるため、
+				// 4次直接形ではなく 2次セクション(SOS)×2段を直列接続する
+				// （BiquadFilterNode は任意係数を渡せないため IIRFilterNode を使用）
+				this.iirFilterNode1 = ctx.createIIRFilter(filter.sos[0].num, filter.sos[0].den);
+				this.iirFilterNode2 = ctx.createIIRFilter(filter.sos[1].num, filter.sos[1].den);
 
 				const firBuffer = ctx.createBuffer(1, filter.fir.length, sr);
 				const firData = firBuffer.getChannelData(0);
@@ -124,6 +128,7 @@ const appOptions = {
 				[
 					this.noiseNode,
 					this.iirFilterNode1,
+					this.iirFilterNode2,
 					this.firFilterNode,
 					this.pseudoAudioGain,
 					this.outGain
