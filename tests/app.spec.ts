@@ -563,6 +563,29 @@ test.describe('疑似音声発生器', () => {
     await expect(page.locator('.wav-export-status')).toBeVisible();
   });
 
+  test('ブラウザUIから32-bit float WAVファイルをダウンロードできること', async ({ page }) => {
+    const fs = await import('node:fs');
+    await page.locator('.wav-export-section summary').click();
+    await page.locator('#wavSampleRate').selectOption('48000');
+    await page.locator('#wavDurationSec').fill('1');
+    await page.locator('#wavBitDepth').selectOption('32');
+
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('.wav-export-btn').click(),
+    ]);
+
+    expect(download.suggestedFilename()).toBe('pseudoAudio_48000Hz_1s_32bit-float.wav');
+    const filePath = await download.path();
+    expect(filePath).toBeTruthy();
+    const buf = fs.readFileSync(filePath!);
+    expect(buf.length).toBe(44 + 48000 * 4);
+    expect(buf.readUInt16LE(20)).toBe(3);
+    expect(buf.readUInt32LE(24)).toBe(48000);
+    expect(buf.readUInt16LE(34)).toBe(32);
+    await expect(page.locator('.wav-export-status')).toBeVisible();
+  });
+
   test('PWA manifest と Service Worker オフライン動作が機能すること', async ({ page, context }) => {
     const manifestResp = await page.request.get('/manifest.webmanifest');
     expect(manifestResp.ok()).toBe(true);

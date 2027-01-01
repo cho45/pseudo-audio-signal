@@ -12,6 +12,7 @@ const LOCAL_ASSETS = [
 	'./noise-node.js',
 	'./noise-processor.js',
 	'./wav-generator.js',
+	'./wav-worker.js',
 	'./manifest.webmanifest',
 	'./icon.svg',
 ];

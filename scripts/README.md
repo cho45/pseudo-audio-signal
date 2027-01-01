@@ -39,7 +39,7 @@ node scripts/generate_wav.js --type pseudoAudio --sr 48000 --duration 60 --gain 
 npm run generate:wav -- --sr 48000 --duration 10 --gain -20
 ```
 
-主なオプション: `--type` (`pseudoAudio` / `whitenoise` / `sine1000Hz` / `sine1500Hz` / `sineCustom`)、`--freq`、`--sr`、`--duration`、`--gain`、`--offset-10db`、`--bits` (`16` / `24`)、`--seed`、`-o`/`--output`。
+主なオプション: `--type` (`pseudoAudio` / `whitenoise` / `sine1000Hz` / `sine1500Hz` / `sineCustom`)、`--freq`、`--sr`、`--duration`、`--gain`、`--offset-10db`、`--bits` (`16` / `24` / `32`、32 は IEEE float)、`--no-dither`（16-bit 時の TPDF ディザ無効化）、`--seed`、`-o`/`--output`。
 
 ### フィルタ係数の生成（Python）
 

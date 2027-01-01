@@ -679,13 +679,17 @@
 						<select id="wavBitDepth" v-model.number="wavBitDepth">
 							<option :value="16">16-bit</option>
 							<option :value="24">24-bit</option>
+							<option :value="32">32-bit float</option>
 						</select>
 						<button type="button" class="secondary-btn wav-export-btn" @click="exportWav" :disabled="isExportingWav">
 							{{ isExportingWav ? '生成中...' : 'WAVをダウンロード' }}
 						</button>
+						<button v-if="isExportingWav" type="button" class="secondary-btn wav-cancel-btn" @click="cancelWavExport">
+							キャンセル
+						</button>
 					</div>
 					<p class="calibration-note">
-						現在の音源種類・ゲイン・+10dBオフセット・カスタム周波数の設定でモノラルPCM WAVファイルを生成します。
+						現在の音源種類・ゲイン・+10dBオフセット・カスタム周波数の設定でモノラル WAV（16/24-bit PCM・32-bit float、16-bit は TPDF ディザ付き）を生成します。
 					</p>
 					<p v-if="wavExportStatus" class="wav-export-status">{{ wavExportStatus }}</p>
 				</div>

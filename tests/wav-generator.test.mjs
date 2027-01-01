@@ -10,6 +10,7 @@ import {
 	generateWhiteNoise,
 	generateSignalSamples,
 	encodeWav,
+	generateWavBuffer,
 } from '../wav-generator.js';
 
 function parseWavHeader(bytes) {
@@ -84,8 +85,67 @@ test('encodeWav writes valid 16-bit and 24-bit mono PCM headers and clamps', () 
 		assert.ok(Math.abs(decodePcmSample(wav, 4, bitDepth) - 1) < 1e-4);
 	}
 
-	assert.throws(() => encodeWav(input, 48000, { bitDepth: 32 }), RangeError);
+	assert.throws(() => encodeWav(input, 48000, { bitDepth: 8 }), RangeError);
 	assert.throws(() => encodeWav(input, 0, { bitDepth: 16 }), RangeError);
+});
+
+test('encodeWav writes valid 32-bit IEEE float WAV preserving samples > 1.0', () => {
+	const input = new Float64Array([-1.5, -0.5, 0, 0.5, 1.5]);
+	const wav = encodeWav(input, 48000, { bitDepth: 32 });
+	assert.equal(wav.length, 44 + input.length * 4);
+	const h = parseWavHeader(wav);
+	assert.equal(h.audioFormat, 3);
+	assert.equal(h.numChannels, 1);
+	assert.equal(h.sampleRate, 48000);
+	assert.equal(h.bitDepth, 32);
+	assert.equal(h.blockAlign, 4);
+	assert.equal(h.byteRate, 48000 * 4);
+	assert.equal(h.dataSize, input.length * 4);
+	const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+	for (let i = 0; i < input.length; i++) {
+		assert.equal(view.getFloat32(44 + i * 4, true), input[i]);
+	}
+});
+
+test('16-bit TPDF dither is deterministic with seed and stays within ±1 LSB', () => {
+	const input = new Float64Array(4000).fill(0);
+	const a = encodeWav(input, 48000, { bitDepth: 16, dither: true, ditherRng: createRng(99) });
+	const b = encodeWav(input, 48000, { bitDepth: 16, dither: true, ditherRng: createRng(99) });
+	assert.deepEqual(a, b);
+	const view = new DataView(a.buffer, a.byteOffset, a.byteLength);
+	let sum = 0;
+	let nonZero = 0;
+	for (let i = 0; i < input.length; i++) {
+		const v = view.getInt16(44 + i * 2, true);
+		assert.ok(v >= -1 && v <= 1, `dithered zero sample out of [-1, 1] LSB: ${v}`);
+		sum += v;
+		if (v !== 0) nonZero++;
+	}
+	assert.ok(nonZero > 0, 'Expected TPDF dither to produce non-zero samples');
+	assert.ok(Math.abs(sum / input.length) < 0.05, `Expected near-zero mean, got ${sum / input.length}`);
+});
+
+test('generateWavBuffer matches generateSignalSamples + encodeWav across chunk boundaries', () => {
+	const opts = { waveType: 'pseudoAudio', sampleRate: 48000, durationSec: 0.25, gainDb: -20, seed: 1234 };
+	const full = generateSignalSamples(opts);
+	const expectedBytes = encodeWav(full.samples, 48000, { bitDepth: 24 });
+	const streamed = generateWavBuffer({ ...opts, bitDepth: 24, chunkSize: 1000 });
+	assert.deepEqual(streamed.bytes, expectedBytes);
+	assert.equal(streamed.rms, full.rms);
+	assert.equal(streamed.peak, full.peak);
+	assert.equal(streamed.clippedSamples, full.clippedSamples);
+});
+
+test('generateSignalSamples clamps sineCustom frequency to Nyquist at low sample rates', () => {
+	const res = generateSignalSamples({
+		waveType: 'sineCustom',
+		sampleRate: 32000,
+		customFreq: 19000,
+		durationSec: 0.1,
+		gainDb: -20,
+	});
+	// Clamped to 16000 Hz (Nyquist): sin(pi * n) === 0 for every integer n
+	assert.ok(res.peak < 1e-12, `Expected Nyquist sine=0 when clamped to 16kHz at 32kHz SR, got peak=${res.peak}`);
 });
 
 test('createRng and generateWhiteNoise are deterministic when seeded', () => {
@@ -184,6 +244,48 @@ test('scripts/generate_wav.js CLI creates valid WAV file', () => {
 		assert.equal(h.wave, 'WAVE');
 		assert.equal(h.sampleRate, 48000);
 		assert.equal(h.bitDepth, 24);
+
+		// Verify 32-bit float and 16-bit PCM streaming CLI options
+		const tmp32 = path.join(tmpDir, 'out32.wav');
+		execFileSync(
+			process.execPath,
+			[
+				fileURLToPath(new URL('../scripts/generate_wav.js', import.meta.url)),
+				'--type', 'sine1000Hz',
+				'--sr', '48000',
+				'--duration', '0.1',
+				'--gain', '-20',
+				'--bits', '32',
+				'--output', tmp32,
+			],
+			{ stdio: 'pipe' }
+		);
+		const b32 = new Uint8Array(fs.readFileSync(tmp32));
+		assert.equal(b32.length, 44 + 4800 * 4);
+		const h32 = parseWavHeader(b32);
+		assert.equal(h32.audioFormat, 3);
+		assert.equal(h32.bitDepth, 32);
+
+		const tmp16 = path.join(tmpDir, 'out16.wav');
+		execFileSync(
+			process.execPath,
+			[
+				fileURLToPath(new URL('../scripts/generate_wav.js', import.meta.url)),
+				'--type', 'sine1000Hz',
+				'--sr', '48000',
+				'--duration', '0.1',
+				'--gain', '-20',
+				'--bits', '16',
+				'--seed', '7',
+				'--output', tmp16,
+			],
+			{ stdio: 'pipe' }
+		);
+		const b16 = new Uint8Array(fs.readFileSync(tmp16));
+		assert.equal(b16.length, 44 + 4800 * 2);
+		const h16 = parseWavHeader(b16);
+		assert.equal(h16.audioFormat, 1);
+		assert.equal(h16.bitDepth, 16);
 	} finally {
 		fs.rmSync(tmpDir, { recursive: true, force: true });
 	}
