@@ -317,15 +317,25 @@ test.describe('疑似音声発生器', () => {
       const pseudoInfo = await page.evaluate(() => {
         const canvases = document.querySelectorAll('canvas');
         const grid = canvases[0];
+        const spectrum = canvases[1];
+        const gridRect = grid.getBoundingClientRect();
+        const specRect = spectrum.getBoundingClientRect();
         const ctx = grid.getContext('2d')!;
         const img = ctx.getImageData(0, 0, grid.width, grid.height).data;
         let nonZero = 0;
         for (let i = 3; i < img.length; i += 16) {
           if (img[i] > 0) nonZero++;
         }
-        return { nonZero, dataUrl: grid.toDataURL() };
+        return {
+          nonZero,
+          dataUrl: grid.toDataURL(),
+          gridRatioDiff: Math.abs((grid.width / grid.height) - (gridRect.width / gridRect.height)),
+          specRatioDiff: Math.abs((spectrum.width / spectrum.height) - (specRect.width / specRect.height)),
+        };
       });
       expect(pseudoInfo.nonZero).toBeGreaterThan(1000);
+      expect(pseudoInfo.gridRatioDiff).toBeLessThan(0.02);
+      expect(pseudoInfo.specRatioDiff).toBeLessThan(0.02);
 
       await page.locator('input[value="sine1000Hz"]').check();
       await waitAudioStable(page, 0.2);

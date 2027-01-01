@@ -142,21 +142,15 @@ const appOptions = {
 				this._freqData = new Float32Array(binCount);
 				this._timeData = new Float32Array(this.analyser.fftSize);
 
-				const gridCanvas = this.$refs.spectrumGrid;
 				this._spectrumFMin = SPECTRUM_F_MIN;
 				this._spectrumFMax = Math.min(SPECTRUM_F_MAX, sr / 2);
 				this._binFreqs = new Float32Array(binCount);
 				this._binX = new Float32Array(binCount);
 				for (let i = 0; i < binCount; i++) {
-					const f = (sr / this.analyser.fftSize) * i;
-					this._binFreqs[i] = f;
-					if (f >= this._spectrumFMin && f <= this._spectrumFMax) {
-						this._binX[i] = freqToX(f, gridCanvas.width, this._spectrumFMin, this._spectrumFMax);
-					} else {
-						this._binX[i] = NaN;
-					}
+					this._binFreqs[i] = (sr / this.analyser.fftSize) * i;
 				}
 
+				this.syncCanvasSize();
 				this.drawGrid();
 			} catch (err) {
 				if (this.audioContext === ctx) {
@@ -167,12 +161,48 @@ const appOptions = {
 			}
 		},
 
+		syncCanvasSize: function () {
+			const gridCanvas = this.$refs.spectrumGrid;
+			const specCanvas = this.$refs.spectrum;
+			if (!gridCanvas || !specCanvas) return;
+
+			const rect = gridCanvas.getBoundingClientRect();
+			const cssWidth = rect.width > 0 ? rect.width : 600;
+			const cssHeight = rect.height > 0 ? rect.height : 320;
+			const dpr = Math.min(window.devicePixelRatio || 1, 3);
+			const targetW = Math.max(1, Math.round(cssWidth * dpr));
+			const targetH = Math.max(1, Math.round(cssHeight * dpr));
+
+			if (gridCanvas.width !== targetW || gridCanvas.height !== targetH) {
+				gridCanvas.width = targetW;
+				gridCanvas.height = targetH;
+			}
+			if (specCanvas.width !== targetW || specCanvas.height !== targetH) {
+				specCanvas.width = targetW;
+				specCanvas.height = targetH;
+			}
+
+			this._canvasCssWidth = cssWidth;
+			this._canvasCssHeight = cssHeight;
+			this._canvasDpr = dpr;
+
+			if (this.analyser && this.audioContext && this._binFreqs && this._binX) {
+				const fMin = this._spectrumFMin;
+				const fMax = this._spectrumFMax;
+				for (let i = 0; i < this._binFreqs.length; i++) {
+					const f = this._binFreqs[i];
+					this._binX[i] = f >= fMin && f <= fMax ? freqToX(f, cssWidth, fMin, fMax) : NaN;
+				}
+			}
+		},
+
 		drawGrid: function () {
 			if (!this.audioContext || !this.analyser || !this.$refs.spectrumGrid) return;
 			const gridCanvas = this.$refs.spectrumGrid;
 			const ctx = gridCanvas.getContext('2d');
-			const width = gridCanvas.width;
-			const height = gridCanvas.height;
+			const width = this._canvasCssWidth;
+			const height = this._canvasCssHeight;
+			const dpr = this._canvasDpr;
 			const fMin = this._spectrumFMin;
 			const fMax = this._spectrumFMax;
 			const maxDb = this.analyser.maxDecibels;
@@ -181,6 +211,7 @@ const appOptions = {
 
 			const dbToY = (db) => ((db - maxDb) / range) * height;
 
+			ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 			ctx.clearRect(0, 0, width, height);
 
 			// 電話音声帯域 (300Hz - 3.4kHz) の薄い網掛け
@@ -197,8 +228,9 @@ const appOptions = {
 			ctx.strokeStyle = "#cccccc";
 			ctx.fillStyle = "#666666";
 			ctx.lineWidth = 1;
-			ctx.font = "20px sans-serif";
+			ctx.font = "11px sans-serif";
 			ctx.textBaseline = "top";
+			ctx.textAlign = "left";
 			ctx.beginPath();
 			for (const f of [33, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]) {
 				if (f < fMin || f > fMax) continue;
@@ -206,8 +238,13 @@ const appOptions = {
 				ctx.moveTo(x, 0);
 				ctx.lineTo(x, height);
 				const label = f >= 1000 ? `${f / 1000}k` : `${f}`;
-				const textOffset = f === fMax ? -34 : 4;
-				ctx.fillText(label, x + textOffset, 4);
+				if (f === fMax) {
+					ctx.textAlign = "right";
+					ctx.fillText(label, x - 4, 3);
+					ctx.textAlign = "left";
+				} else {
+					ctx.fillText(label, x + 3, 3);
+				}
 			}
 			ctx.stroke();
 
@@ -218,7 +255,7 @@ const appOptions = {
 				const y = dbToY(dB);
 				ctx.moveTo(0, y);
 				ctx.lineTo(width, y);
-				ctx.fillText(`${dB} dB`, 6, y + 2);
+				ctx.fillText(`${dB} dB`, 4, y + 2);
 			}
 			ctx.stroke();
 
@@ -264,8 +301,8 @@ const appOptions = {
 				const curveSteps = 240;
 				ctx.save();
 				ctx.strokeStyle = "#1976d2";
-				ctx.lineWidth = 2.5;
-				ctx.setLineDash([8, 6]);
+				ctx.lineWidth = 1.8;
+				ctx.setLineDash([5, 4]);
 				ctx.beginPath();
 				for (let s = 0; s <= curveSteps; s++) {
 					const f = fMin * Math.pow(fMax / fMin, s / curveSteps);
@@ -293,32 +330,34 @@ const appOptions = {
 			if (showTheory) {
 				legendItems.push({ label: 'G.227理論値 (±2dB)', color: '#1976d2', dashed: true });
 			}
-			const boxW = showTheory ? 275 : 170;
-			const boxH = legendItems.length * 28 + 16;
-			const boxX = width - boxW - 14;
-			const boxY = 32;
-			ctx.fillStyle = "rgba(255, 255, 255, 0.82)";
+			const rowH = 18;
+			const boxW = showTheory ? 156 : 96;
+			const boxH = legendItems.length * rowH + 10;
+			const boxX = width - boxW - 8;
+			const boxY = 20;
+			ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
 			ctx.fillRect(boxX, boxY, boxW, boxH);
 			ctx.strokeStyle = "rgba(0, 0, 0, 0.12)";
 			ctx.lineWidth = 1;
 			ctx.strokeRect(boxX, boxY, boxW, boxH);
 
-			ctx.font = "19px sans-serif";
+			ctx.font = "11px sans-serif";
 			ctx.textBaseline = "middle";
+			ctx.textAlign = "left";
 			legendItems.forEach((item, idx) => {
-				const ly = boxY + 22 + idx * 28;
+				const ly = boxY + 14 + idx * rowH;
 				ctx.save();
 				ctx.strokeStyle = item.color;
-				ctx.lineWidth = 3;
-				if (item.dashed) ctx.setLineDash([6, 4]);
+				ctx.lineWidth = 2;
+				if (item.dashed) ctx.setLineDash([4, 3]);
 				ctx.beginPath();
-				ctx.moveTo(boxX + 12, ly);
-				ctx.lineTo(boxX + 44, ly);
+				ctx.moveTo(boxX + 8, ly);
+				ctx.lineTo(boxX + 28, ly);
 				ctx.stroke();
 				ctx.setLineDash([]);
 				ctx.restore();
 				ctx.fillStyle = "#333333";
-				ctx.fillText(item.label, boxX + 54, ly);
+				ctx.fillText(item.label, boxX + 34, ly);
 			});
 		},
 
@@ -426,18 +465,18 @@ const appOptions = {
 			const ctx = canvas.getContext('2d');
 			const binCount = this.analyser.frequencyBinCount;
 			const range = this.analyser.minDecibels - this.analyser.maxDecibels;
-			const binX = this._binX;
 			const freqData = this._freqData;
 			const timeData = this._timeData;
 
-			const drawTrace = (values, strokeStyle) => {
+			const drawTrace = (values, strokeStyle, binX, height) => {
 				ctx.beginPath();
 				ctx.strokeStyle = strokeStyle;
+				ctx.lineWidth = 1.2;
 				let started = false;
 				for (let i = 1; i < binCount; i++) {
 					const x = binX[i];
 					if (Number.isNaN(x)) continue;
-					const y = ((values[i] - this.analyser.maxDecibels) / range) * canvas.height;
+					const y = ((values[i] - this.analyser.maxDecibels) / range) * height;
 					if (!started) {
 						ctx.moveTo(x, y);
 						started = true;
@@ -454,6 +493,11 @@ const appOptions = {
 					return;
 				}
 
+				const width = this._canvasCssWidth;
+				const height = this._canvasCssHeight;
+				const dpr = this._canvasDpr;
+				const binX = this._binX;
+
 				this.analyser.getFloatFrequencyData(freqData);
 
 				// ピークホールドの更新
@@ -467,10 +511,11 @@ const appOptions = {
 					}
 				}
 
-				ctx.clearRect(0, 0, canvas.width, canvas.height);
+				ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+				ctx.clearRect(0, 0, width, height);
 
-				drawTrace(this._peakHoldData, "rgba(255, 0, 0, 0.35)");
-				drawTrace(freqData, "#000000");
+				drawTrace(this._peakHoldData, "rgba(255, 0, 0, 0.35)", binX, height);
+				drawTrace(freqData, "#000000", binX, height);
 
 				// 時間領域データによる計測
 				this.analyser.getFloatTimeDomainData(timeData);
@@ -696,6 +741,24 @@ const appOptions = {
 		this._spectrumFMin = SPECTRUM_F_MIN;
 		this._spectrumFMax = SPECTRUM_F_MAX;
 		this._clipHoldUntil = 0;
+		this._canvasCssWidth = 600;
+		this._canvasCssHeight = 320;
+		this._canvasDpr = 1;
+		this._resizeObserver = null;
+		this._onWindowResize = null;
+
+		this.syncCanvasSize();
+		const handleResize = () => {
+			this.syncCanvasSize();
+			this.drawGrid();
+		};
+		if (typeof ResizeObserver === 'function' && this.$refs.spectrumGrid) {
+			this._resizeObserver = new ResizeObserver(handleResize);
+			this._resizeObserver.observe(this.$refs.spectrumGrid);
+		} else {
+			this._onWindowResize = handleResize;
+			window.addEventListener('resize', this._onWindowResize);
+		}
 
 		// 保存された校正値を復元
 		try {
@@ -747,6 +810,14 @@ const appOptions = {
 
 	unmounted() {
 		document.removeEventListener('keydown', this.handleKeyDown);
+		if (this._resizeObserver) {
+			this._resizeObserver.disconnect();
+			this._resizeObserver = null;
+		}
+		if (this._onWindowResize) {
+			window.removeEventListener('resize', this._onWindowResize);
+			this._onWindowResize = null;
+		}
 		this.stopDrawing();
 		if (this._stopTimerId !== null) {
 			clearTimeout(this._stopTimerId);

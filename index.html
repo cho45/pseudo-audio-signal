@@ -540,8 +540,8 @@
 						<button type="button" class="secondary-btn peak-reset-btn" @click="resetPeakHold" :disabled="!isStarted">ピークホールドリセット</button>
 					</div>
 					<div class="canvas" role="img" aria-label="周波数スペクトラム表示。20Hz〜20kHzの対数軸で現在の音声信号の周波数成分とITU-T G.227理論曲線を表示。">
-						<canvas ref="spectrumGrid" width="1200" height="1024" aria-hidden="true"></canvas>
-						<canvas ref="spectrum" width="1200" height="1024" aria-hidden="true"></canvas>
+						<canvas ref="spectrumGrid" width="1200" height="640" aria-hidden="true"></canvas>
+						<canvas ref="spectrum" width="1200" height="640" aria-hidden="true"></canvas>
 					</div>
 				</section>
 			</main>
