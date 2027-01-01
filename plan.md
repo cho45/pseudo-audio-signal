@@ -17,22 +17,22 @@
 
 ### 対象項目チェックリスト
 
-- [ ] **停止中に設定変更すると勝手に音が出るバグの修正**: `applySetting()` が `isStarted` を確認するようガードし、Stop 中にゲイン/波形/オフセットを変更しても出力が再開されないようにする
-- [ ] **起動・停止のレースコンディション解消**: `coeffsPromise` を `mounted()` で同期代入し、`ensureAudioInitialized()` で初期化 Promise を排他制御。初期化中に停止された場合の割込みチェックを追加
-- [ ] **停止時のリソース解放**: `stop()` で 5ms フェードアウト後に `audioContext.suspend()` を呼び出し、`requestAnimationFrame` ループも停止して不要な CPU 消費を排除
-- [ ] **クリックノイズ防止**: `setTargetAtTime`（時定数 5ms）を使い、Start/Stop・ゲイン・波形・オフセット・周波数切替時のポップノイズを防止
-- [ ] **RMS / Peak 計測の正確化**:
+- [x] **停止中に設定変更すると勝手に音が出るバグの修正**: `applySetting()` が `isStarted` を確認するようガードし、Stop 中にゲイン/波形/オフセットを変更しても出力が再開されないようにする
+- [x] **起動・停止のレースコンディション解消**: `coeffsPromise` を `mounted()` で同期代入し、`ensureAudioInitialized()` で初期化 Promise を排他制御。初期化中に停止された場合の割込みチェックを追加
+- [x] **停止時のリソース解放**: `stop()` で 5ms フェードアウト後に `audioContext.suspend()` を呼び出し、`requestAnimationFrame` ループも停止して不要な CPU 消費を排除
+- [x] **クリックノイズ防止**: `setTargetAtTime`（時定数 5ms）を使い、Start/Stop・ゲイン・波形・オフセット・周波数切替時のポップノイズを防止
+- [x] **RMS / Peak 計測の正確化**:
   - `Math.max(...data)` をループによる絶対ピーク `max(|x|)` に変更（負側ピークの検出とスタックオーバーフロー回避）
   - 移動平均を「RMS の算術平均」から「二乗平均（パワー）の算術平均 → 平方根」へ修正し、イェンセンの不等式によるバイアスを解消
   - 固定 120 フレームではなく時間ベース（2秒間）のウィンドウへ変更し、高リフレッシュレート画面に対応
   - 設定変更時・再開時に計測履歴とピークホールドをリセット
-- [ ] **クリッピング検出と UI 警告**: `|x| >= 1.0`（0 dBFS 超過）をリアルタイム検出（2秒ラッチ）して警告バナーを表示。Gain 説明文を「0dB = RMS 1.0 基準」かつ波形ごとのクリッピング目安を含む正確な表現へ更新
-- [ ] **サンプルレート不一致の警告表示**: 実行環境の `sampleRate` と適用した `coeffs.json` のサンプルレートが異なる場合（例: 96kHz/192kHz 環境で 48kHz 係数が選択された場合）に警告バナーを表示（※動的生成による根治はフェーズ 2）
-- [ ] **スペクトラム計測バグ修正**:
+- [x] **クリッピング検出と UI 警告**: `|x| >= 1.0`（0 dBFS 超過）をリアルタイム検出（2秒ラッチ）して警告バナーを表示。Gain 説明文を「0dB = RMS 1.0 基準」かつ波形ごとのクリッピング目安を含む正確な表現へ更新
+- [x] **サンプルレート不一致の警告表示**: 実行環境の `sampleRate` と適用した `coeffs.json` のサンプルレートが異なる場合（例: 96kHz/192kHz 環境で 48kHz 係数が選択された場合）に警告バナーを表示（※動的生成による根治はフェーズ 2）
+- [x] **スペクトラム計測バグ修正**:
   - `peakHoldData` のバッファ長を `data.length` (8192) から `frequencyBinCount` (4096) に修正（時間領域データの混入を解消）
   - DC ビン `i = 0`（`Math.log(0) = -Infinity`）をスキップし、`i = 1` から描画
   - グリッド描画の `ctx.beginPath()` 漏れとコメント誤記（`// -70` → `// -100`）を修正
-- [ ] **アクセシビリティ・HTML/CSS 修正**:
+- [x] **アクセシビリティ・HTML/CSS 修正**:
   - 60fps 更新で読み上げキューが詰まる `#measurement-status` の `aria-live="polite"` 要素を削除
   - `<meta name="viewport">` から `maximum-scale=1.0, user-scalable=no` を削除（WCAG 2.1 AA 対応）
   - `<html lang="ja">` を追加
@@ -40,11 +40,11 @@
   - Google Fonts のプロトコル相対 URL を `https://` に変更し、未使用の `Material+Icons` を削除。非推奨の `<link rev="made">` を削除
   - ラジオボタン・チェックボックスにフォーカスが残っていても数字/矢印ショートカットが効くように `handleKeyDown` を改善（`Space` はボタン/入力系ではネイティブ動作を優先）
   - `ArrowUp` / `ArrowDown` の浮動小数点誤差を回避し、`gainValue` / `customFreq` に `v-model.number` を適用
-- [ ] **`noise-node.js` の改善**:
+- [x] **`noise-node.js` の改善**:
   - Box-Muller 変換で `Math.sqrt(-2 * Math.log(a))` と `2 * Math.PI * b` の重複計算を 1 回に削減
   - 変数名 `variance` → `stdDev`、`average` → `mean` に修正し、奇数長バッファへの境界ガードを追加
   - `context.audioWorklet.addModule(url)` 後に `URL.revokeObjectURL(url)` を `try ... finally` で呼び出してリークを解消
-- [ ] **リグレッションテスト追加 (`tests/app.spec.ts`)**: `pageerror` チェック、停止中設定変更、素早い Start/Stop 連打、クリッピング警告表示/消去、ラジオボタン選択後のキーボードショートカット動作を検証
+- [x] **リグレッションテスト追加 (`tests/app.spec.ts`)**: `pageerror` チェック、停止中設定変更、素早い Start/Stop 連打、クリッピング警告表示/消去、ラジオボタン選択後のキーボードショートカット動作を検証
 
 ---
 

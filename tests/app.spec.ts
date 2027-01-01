@@ -18,8 +18,16 @@ test.describe('疑似音声発生器', () => {
       await page.waitForTimeout(seconds * 1000);
   }
 
+  let pageErrors: Error[] = [];
+
   test.beforeEach(async ({ page }) => {
+    pageErrors = [];
+    page.on('pageerror', (err) => pageErrors.push(err));
     await page.goto('/');
+  });
+
+  test.afterEach(() => {
+    expect(pageErrors).toEqual([]);
   });
 
   test('ページが正常に読み込まれる', async ({ page }) => {
@@ -153,6 +161,47 @@ test.describe('疑似音声発生器', () => {
     await expect(page.locator('input[value="pseudoAudio"]')).toBeChecked();
   });
 
+  test('ラジオボタン選択後も数字キーショートカットが動作すること', async ({ page }) => {
+    await page.locator('input[value="whitenoise"]').check();
+    await expect(page.locator('input[value="whitenoise"]')).toBeChecked();
+
+    await page.keyboard.press('Digit3');
+    await expect(page.locator('input[value="sine1000Hz"]')).toBeChecked();
+  });
+
+  test('停止中に設定変更しても音声出力が開始されないこと', async ({ page }) => {
+    const btn = page.locator('.toggle-btn');
+
+    await btn.click();
+    await expect(btn).toHaveText('Stop');
+
+    await btn.click();
+    await expect(btn).toHaveText('Start');
+
+    await page.locator('#gainValue').fill('-10');
+    await page.locator('input[value="sine1000Hz"]').check();
+    await page.locator('#offset10dB').check();
+
+    await waitAudioStable(page, 0.5);
+    await expect(btn).toHaveText('Start');
+    await expect(btn).not.toHaveClass(/active/);
+    const rms = await getRMS(page);
+    expect(rms).toBe(0);
+  });
+
+  test('Start/Stop の素早い連続操作でエラーが発生しないこと', async ({ page }) => {
+    const btn = page.locator('.toggle-btn');
+
+    await btn.click();
+    await btn.click();
+    await btn.click();
+    await btn.click();
+
+    await waitAudioStable(page, 0.2);
+    await expect(btn).toHaveText('Start');
+    await expect(btn).not.toHaveClass(/active/);
+  });
+
   test.describe('音響特性の検証 (RMSレベル)', () => {
     test.beforeEach(async ({ page }) => {
       // 全てのテストで音声をスタートさせる
@@ -192,6 +241,15 @@ test.describe('疑似音声発生器', () => {
       const rms = await getRMS(page);
       // 0.1 * 10^(10/20) = 0.1 * 3.162277... = 0.3162277...
       expect(rms).toBeCloseTo(0.3162, 3);
+    });
+
+    test('クリッピング警告が表示されること', async ({ page }) => {
+      await page.locator('input[value="sine1000Hz"]').check();
+      await page.locator('#gainValue').fill('0');
+      await expect(page.locator('.clip-warning')).toBeVisible({ timeout: 3000 });
+
+      await page.locator('#gainValue').fill('-20');
+      await expect(page.locator('.clip-warning')).toBeHidden({ timeout: 5000 });
     });
   });
 });

@@ -23,16 +23,18 @@ export class NoiseNode extends AudioWorkletNode {
 
 					this.func = {
 						whitenoise: function (chData) {
-							const variance = 1;
-							const average = 0;
+							const stdDev = 1;
+							const mean = 0;
 							for (let i = 0; i < chData.length; i += 2) {
 								// Whitenoise by Box-Muller transform
 								// Use 1.0 - Math.random() to avoid Math.log(0)
 								const a = 1.0 - Math.random(), b = Math.random();
-								const x = Math.sqrt(-2 * Math.log(a)) * Math.sin(2 * Math.PI * b) * variance + average;
-								const y = Math.sqrt(-2 * Math.log(a)) * Math.cos(2 * Math.PI * b) * variance + average;
-								chData[i+0] = x;
-								chData[i+1] = y;
+								const r = Math.sqrt(-2 * Math.log(a)) * stdDev;
+								const theta = 2 * Math.PI * b;
+								chData[i] = r * Math.sin(theta) + mean;
+								if (i + 1 < chData.length) {
+									chData[i + 1] = r * Math.cos(theta) + mean;
+								}
 							}
 						}
 					}[this.type];
@@ -56,8 +58,10 @@ export class NoiseNode extends AudioWorkletNode {
 		}).toString();
 
 		const url = URL.createObjectURL(new Blob(['(', processor, ')()'], { type: 'application/javascript' }));
-		return Promise.all([
-			context.audioWorklet.addModule(url),
-		]);
+		try {
+			await context.audioWorklet.addModule(url);
+		} finally {
+			URL.revokeObjectURL(url);
+		}
 	}
 }

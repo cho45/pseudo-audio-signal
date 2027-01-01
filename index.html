@@ -1,14 +1,13 @@
 <!DOCTYPE html>
-<html>
+<html lang="ja">
 	<head>
 		<meta charset="utf-8"/>
-		<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+		<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 
 		<title>ITU-T G.227準拠 疑似音声発生器</title>
 
-		<link rel="stylesheet" href="//fonts.googleapis.com/css?family=Roboto:400,500,700,400italic|Material+Icons">
+		<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:400,500,700,400italic">
 
-		<link rev="made" href="mailto:cho45@lowreal.net"/>
 		<link rel="shortcut icon" href="/favicon.ico" type="image/x-icon"/>
 		<style>
 			html, body {
@@ -114,6 +113,25 @@
                 border-radius: 6px;
             }
             
+            .rms-highlight.clipping {
+                color: #c62828;
+                background: rgba(211, 47, 47, 0.14);
+            }
+            .rms-dbfs {
+                font-size: 0.7em;
+                font-weight: 500;
+                opacity: 0.85;
+            }
+            .warning-banner {
+                background: #ffebee;
+                color: #b71c1c;
+                border: 1px solid #ef9a9a;
+                border-radius: 6px;
+                padding: 0.65em 1em;
+                margin: 0.8em 0;
+                font-size: 0.92em;
+                font-weight: 500;
+            }
             .data-label {
                 color: #1976d2;
                 font-weight: bold;
@@ -343,7 +361,7 @@
                     max-width: 98vw;
                     padding: 10vw 2vw 2vw 2vw;
                 }
-                #canvas {
+                .canvas {
                     height: 40vw;
                     min-height: 180px;
                 }
@@ -373,7 +391,7 @@
 							<h3 id="level-controls-heading" class="sr-only">レベル設定</h3>
 							<div class="gain-group">
 								<label for="gainValue">Gain (dB)</label>
-								<input id="gainValue" type="number" min="-100.0" max="0.0" step="0.1" v-model="gainValue"
+								<input id="gainValue" type="number" min="-100.0" max="0.0" step="0.1" v-model.number="gainValue"
 									aria-describedby="gain-description">
 								<span>dB</span>
 							</div>
@@ -382,7 +400,7 @@
 									aria-describedby="offset-description">
 								F3E, F1E, G1E 用:+10dB
 							</label>
-							<p id="gain-description" style="margin: 0.5em 0 0 0; font-size: 0.85em; color: #666;">0dBが最大出力、マイナス値で減衰</p>
+							<p id="gain-description" style="margin: 0.5em 0 0 0; font-size: 0.85em; color: #666;">0dBはRMS=1.0基準（マイナス値で減衰）。正弦波は-3dB超、ノイズ系は-12dB超でクリッピング注意</p>
 						</div>
 					</div>
 					
@@ -406,7 +424,7 @@
 							</div>
 							<div v-show="waveType === 'sineCustom'" class="custom-freq-input">
 								<label for="customFreq">周波数 (Hz):</label>
-								<input id="customFreq" type="number" min="20" max="20000" step="1" v-model="customFreq">
+								<input id="customFreq" type="number" min="20" max="20000" step="1" v-model.number="customFreq">
 								<span>Hz</span>
 								<span style="font-size: 0.8em; color: #666; margin-left: 0.5rem;">(20-20000Hz)</span>
 							</div>
@@ -423,18 +441,23 @@
 				<div id="gain-status" aria-live="polite" class="sr-only">
 					現在のゲイン: {{ gainValue }} dB
 				</div>
-				<div id="measurement-status" aria-live="polite" class="sr-only">
-					RMS値: {{ rms.toFixed(3) }}
+
+				<div v-if="sampleRateMismatch" class="warning-banner sr-warning" role="alert">
+					サンプルレート不一致: 実行環境 {{ sampleRate }}Hz に対して {{ coeffSampleRate }}Hz 用係数が選択されています
+				</div>
+				<div v-if="isClipping" class="warning-banner clip-warning" role="alert">
+					クリッピング検出 (ピーク &ge; 1.0 / 0 dBFS超過): ゲインを下げてください
 				</div>
 				
 				<section aria-labelledby="measurements-heading">
 					<h2 id="measurements-heading" class="sr-only">測定値</h2>
 					<div class="data-values" aria-label="測定値表示">
-						<div class="rms-highlight">RMS: {{ rmsMovingAvg.toFixed(5) }} (avg)</div>
+						<div class="rms-highlight" :class="{ clipping: isClipping }">RMS: {{ rmsMovingAvg.toFixed(5) }} (avg) <span class="rms-dbfs">({{ rmsDbfs }} dBFS)</span></div>
 						<span class="data-label">rms:</span> <span class="data-value">{{ rms.toFixed(5) }}</span>
 						<span class="data-label">avg:</span> <span class="data-value">{{ avg.toFixed(5) }}</span>
 						<span class="data-label">peak:</span> <span class="data-value">{{ peak.toFixed(5) }}</span>
 						<span class="data-label">rate:</span> <span class="data-value">{{ gainValueRate.toFixed(5) }}</span>
+						<span class="data-label">sampleRate:</span> <span class="data-value">{{ sampleRate ? sampleRate + ' Hz' : '---' }}</span>
 					</div>
 				</section>
 				
