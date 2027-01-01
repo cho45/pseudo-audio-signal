@@ -9,22 +9,18 @@
 
 		<link rel="manifest" href="./manifest.webmanifest"/>
 		<link rel="icon" href="./icon.svg" type="image/svg+xml"/>
-		<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:400,500,700,400italic">
 		<script type="importmap">
 		{
 			"imports": {
-				"vue": "https://cdn.jsdelivr.net/npm/vue@3.5.17/dist/vue.esm-browser.js"
-			},
-			"integrity": {
-				"https://cdn.jsdelivr.net/npm/vue@3.5.17/dist/vue.esm-browser.js": "sha384-iiMmKVtbXgvvOwmjaZS6v2/rS5xQGBMdLsxKEEvf5MSurYAHThcqnGK8vellmwkO"
+				"vue": "./vendor/vue.esm-browser.prod.js"
 			}
 		}
 		</script>
-		<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/vue@3.5.17/dist/vue.esm-browser.js" integrity="sha384-iiMmKVtbXgvvOwmjaZS6v2/rS5xQGBMdLsxKEEvf5MSurYAHThcqnGK8vellmwkO" crossorigin="anonymous"/>
+		<link rel="modulepreload" href="./vendor/vue.esm-browser.prod.js"/>
 		<style>
 			html, body {
                 background: #f5f7fa;
-                font-family: 'Roboto', 'Helvetica Neue', Arial, sans-serif;
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
                 color: #222;
                 margin: 0;
                 padding: 0;

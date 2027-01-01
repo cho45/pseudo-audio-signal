@@ -11,9 +11,9 @@
 - [x] **起動エラーの UI 通知 (`script.js`)**
   - `toggleStartStop()` が `async` な `this.start()` を `catch` せずに呼んでいるため、非 HTTPS 環境（`audioWorklet` 未対応）やデバイス初期化失敗時に UI 上に何も表示されず `UnhandledPromiseRejection` になる問題を修正する
   - 例外を捕捉し、画面上の警告バナーに原因を表示する
-- [ ] **Vue 3 の本番ビルド化・外部通信ゼロ化 (`index.html` / `sw.js`)**
-  - 開発ビルド `vue.esm-browser.js`（未圧縮・約 520 KB）から本番ビルド `vue.esm-browser.prod.js`（約 130 KB）へ切り替える
-  - もしくは `vendor/` にローカル同梱し、Google Fonts もシステムフォント + `font-variant-numeric: tabular-nums` に置き換えることで、閉域ラボ環境でも初回から完全オフライン動作させ、`sw.js` での外部 CDN 取得失敗時にローカル資産プリキャッシュまで失敗するリスクと SRI ハッシュの二重管理を解消する
+- [x] **Vue 3 の本番ビルド化・外部通信ゼロ化 (`index.html` / `sw.js` / `vendor/`)**
+  - 本番ビルド `vue.esm-browser.prod.js`（3.5.17）を `vendor/` にローカル同梱し、Google Fonts もシステムフォント + `font-variant-numeric: tabular-nums` へ置換
+  - 外部 CDN / フォント依存を完全に削除し、`sw.js` を同一オリジン資産のみに簡素化
 - [x] **ノイズ系クリッピング目安の見直しと事前警告 (`index.html` / `script.js`)**
   - ガウス雑音は 48 kHz で 0.3 秒に 1 回 $4\sigma$（+12 dB）、60 秒で $5.45\sigma$（+14.7 dB）に達するため、安全目安を `-12 dB` 超から **`-15 dB` 以下**（60 秒基準）へ改定する
   - `+10 dB` オフセット込みの実効ゲインに対する事前ヘッドルーム警告を追加する

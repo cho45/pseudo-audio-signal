@@ -291,16 +291,22 @@ test('scripts/generate_wav.js CLI creates valid WAV file', () => {
 	}
 });
 
-test('index.html and sw.js share the exact same Vue CDN URL and SRI hash', () => {
+test('Vue 3 is vendored locally with zero external CDN dependencies', () => {
+	const vendorPath = new URL('../vendor/vue.esm-browser.prod.js', import.meta.url);
+	const stat = fs.statSync(vendorPath);
+	assert.ok(stat.size > 10000, `Unexpected vendored Vue size: ${stat.size}`);
+
 	const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 	const sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-	const vueUrl = 'https://cdn.jsdelivr.net/npm/vue@3.5.17/dist/vue.esm-browser.js';
-	const sri = 'sha384-iiMmKVtbXgvvOwmjaZS6v2/rS5xQGBMdLsxKEEvf5MSurYAHThcqnGK8vellmwkO';
+	const vueLocal = './vendor/vue.esm-browser.prod.js';
 
-	assert.ok(html.includes(vueUrl));
-	assert.ok(html.includes(sri));
+	assert.ok(html.includes(vueLocal));
 	assert.ok(html.includes('type="importmap"'));
 	assert.ok(html.includes('manifest.webmanifest'));
-	assert.ok(sw.includes(vueUrl));
-	assert.ok(sw.includes(sri));
+	assert.ok(!html.includes('cdn.jsdelivr.net'));
+	assert.ok(!html.includes('fonts.googleapis.com'));
+
+	assert.ok(sw.includes(vueLocal));
+	assert.ok(!sw.includes('cdn.jsdelivr.net'));
+	assert.ok(!sw.includes('fonts.googleapis.com'));
 });

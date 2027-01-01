@@ -31,9 +31,18 @@ test.describe('疑似音声発生器', () => {
   });
 
   test('ページが正常に読み込まれる', async ({ page }) => {
+    const externalRequests: string[] = [];
+    page.on('request', (req) => {
+      const url = new URL(req.url());
+      if (url.origin !== 'http://localhost:8227') {
+        externalRequests.push(req.url());
+      }
+    });
+    await page.reload();
     await expect(page).toHaveTitle(/ITU-T G.227/);
     await expect(page.locator('.toggle-btn')).toBeVisible();
     await expect(page.locator('.toggle-btn')).toHaveText('Start');
+    expect(externalRequests).toEqual([]);
   });
 
   test('Start/Stopボタンのトグル', async ({ page }) => {

@@ -18,7 +18,7 @@ WebAudio で音声を生成しています。白色雑音を生成するため�
 - **測定器向け表示・保護**: RMS / Peak の dBFS 表示、クレストファクタ（dB）表示、クリッピング警告（ピーク ≥ 1.0 / 0 dBFS 超過）
 - **基準電圧校正（任意）**: 基準ゲインと実測電圧（mVrms）を入力すると推定出力電圧を併記（`localStorage` に保存）
 - **WAVファイル書き出し**: ブラウザ UI（Web Worker による非同期生成・進捗／キャンセル対応）または CLI（`npm run generate:wav`）からチャンク／ストリーム処理で 16/24-bit モノラル PCM（16-bit は TPDF ディザ付き）および 32-bit IEEE float WAV を生成
-- **PWA オフライン対応**: Service Worker + Web App Manifest によりキャッシュ後はオフラインで動作（Vue 3 CDN は SRI 検証付き）
+- **PWA オフライン対応**: Service Worker + Web App Manifest に加え、Vue 3 本番ビルドを `vendor/` にローカル同梱し外部 CDN 依存ゼロで動作
 
 ## 測定器としての使用方法
 
