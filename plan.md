@@ -78,24 +78,24 @@
 
 ### フェーズ 3a: 軽整備・テスト高速化・残存不整合の整理
 
-- [ ] **Playwright テスト高速化**: `waitForTimeout(3000/5000)` を `expect.poll()` に置換して実行時間短縮・フレーク低減
-- [ ] **`noise-node.js` の独立モジュール化**: `Function.toString()` + `Blob URL` をやめ、`noise-processor.js` として独立 ES モジュール化（CSP 対応・DevTools デバッグ性向上）
-- [ ] **`applySetting()` 内の `console.log` 整理**: ゲイン調整のたびに出力される不要ログを削除または整理
-- [ ] **`scripts/calculate_power_error.py` のパス修正**: `coeffs.json` の相対パス読み込みを `SCRIPT_DIR` 基準に修正
-- [ ] **`docs/README.md` の更新**: 削除済み `calculate_rms_normalization.py` への言及と旧 RMSE 数値を最新状態に同期
+- [x] **Playwright テスト高速化**: `waitForTimeout(3000/5000)` を `expect.poll()` に置換して実行時間短縮・フレーク低減
+- [x] **`noise-node.js` の独立モジュール化**: `Function.toString()` + `Blob URL` をやめ、`noise-processor.js` として独立 ES モジュール化（CSP 対応・DevTools デバッグ性向上）
+- [x] **`applySetting()` 内の `console.log` 整理**: ゲイン調整のたびに出力される不要ログを削除または整理
+- [x] **`scripts/calculate_power_error.py` のパス修正**: `coeffs.json` の相対パス読み込みを `SCRIPT_DIR` 基準に修正
+- [x] **`docs/README.md` の更新**: 削除済み `calculate_rms_normalization.py` への言及と旧 RMSE 数値を最新状態に同期
 - ※ **維持**: 停止時にスペクトラム canvas の最終フレームが残る挙動は現状のまま維持する
 
 ### フェーズ 3b: オフライン運用・PWA（要検討）
 
 Vue 3 は維持する（Vanilla JS 化は見送り）。
 
-- [ ] **方針 A（第1候補）**: PWA（Service Worker + Web App Manifest）でオフラインキャッシュ化。Vue 3 は CDN 経由のまま SW でキャッシュ（CORS / クロスオリジン応答のキャッシュ方針・更新時のキャッシュ無効化・初回オンライン必須や CI の外部依存について要検討）
+- [x] **方針 A（第1候補）**: PWA（Service Worker + Web App Manifest）でオフラインキャッシュ化。Vue 3 は CDN 経由のまま SRI (`sha384-...`) 付き importmap + SW キャッシュでオフライン動作に対応
 - [ ] **方針 B（次点）**: Vue 3 のローカル同梱（+ システムフォント化）で初回・CI 含め外部 CDN 非依存化（必要に応じ PWA と併用）
 
 ### フェーズ 3c: 機能拡張
 
-- [ ] **G.227 疑似音声 WAV 書き出し機能**:
-  - `g227-filter.js` を利用した JS での `.wav` 生成（Node.js CLI スクリプト `scripts/generate_wav.js`、および／またはブラウザ UI からの WAV ダウンロード）
+- [x] **G.227 疑似音声 WAV 書き出し機能**:
+  - `g227-filter.js` を利用した共通モジュール `wav-generator.js`、Node.js CLI スクリプト `scripts/generate_wav.js`、ブラウザ UI からの `.wav` ダウンロードの両方に対応
 - [ ] （任意）**メータ専用 `AudioWorklet`**: サンプル単位の厳密な True Peak / Clip Count / True RMS 計測（DSP 本体は触らず出力段に計測用ノードを追加）
 
 ### 見送り（対象外）

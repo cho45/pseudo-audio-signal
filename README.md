@@ -17,6 +17,8 @@ WebAudio で音声を生成しています。白色雑音を生成するため�
 - **スペクトラム表示**: 20Hz〜20kHz 対数スケール、DPR 対応、電話音声帯域の網掛け、ITU-T G.227 理論曲線と ±2dB 許容帯のオーバーレイ、ピークホールドリセット（`R` キー対応）
 - **測定器向け表示・保護**: RMS / Peak の dBFS 表示、クレストファクタ（dB）表示、クリッピング警告（ピーク ≥ 1.0 / 0 dBFS 超過）
 - **基準電圧校正（任意）**: 基準ゲインと実測電圧（mVrms）を入力すると推定出力電圧を併記（`localStorage` に保存）
+- **WAVファイル書き出し**: ブラウザ UI または CLI（`npm run generate:wav`）から 16/24-bit モノラル PCM WAV を生成
+- **PWA オフライン対応**: Service Worker + Web App Manifest によりキャッシュ後はオフラインで動作（Vue 3 CDN は SRI 検証付き）
 
 ## 測定器としての使用方法
 
@@ -118,6 +120,9 @@ npm test
 
 # coeffs.json の再生成
 npm run generate:coeffs
+
+# WAV ファイルの生成 (例: 48kHz / 60秒 / -20dB / 24bit)
+npm run generate:wav -- --sr 48000 --duration 60 --gain -20 --bits 24 -o g227.wav
 ```
 
 ## 参考資料

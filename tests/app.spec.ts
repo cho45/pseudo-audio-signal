@@ -223,37 +223,32 @@ test.describe('疑似音声発生器', () => {
 
     test('正弦波 (1000Hz, -20dB) のRMS値が約0.1であること', async ({ page }) => {
       await page.locator('input[value="sine1000Hz"]').check();
-      await waitAudioStable(page, 3);
-      const rms = await getRMS(page);
-      // 正弦波は安定しているため、誤差は小さめに見積もる
-      expect(rms).toBeCloseTo(0.1, 3);
+      await expect.poll(async () => await getRMS(page), { timeout: 5000 }).toBeCloseTo(0.1, 3);
     });
 
     test('ホワイトノイズ (-20dB) のRMS値が約0.1であること', async ({ page }) => {
       await page.locator('input[value="whitenoise"]').check();
-      await waitAudioStable(page, 3); // ノイズは平均化に時間がかかるため長めに待機
-      const rms = await getRMS(page);
-      // ノイズの統計的性質を考慮し、±10%程度の誤差を許容
-      expect(rms).toBeGreaterThan(0.09);
-      expect(rms).toBeLessThan(0.11);
+      await waitAudioStable(page, 1);
+      await expect.poll(async () => {
+        const rms = await getRMS(page);
+        return rms > 0.09 && rms < 0.11;
+      }, { timeout: 6000 }).toBe(true);
     });
 
     test('疑似音声 (-20dB) のRMS値が約0.1であること', async ({ page }) => {
       await page.locator('input[value="pseudoAudio"]').check();
-      await waitAudioStable(page, 3);
-      const rms = await getRMS(page);
-      // 疑似音声もノイズベースなので誤差を許容
-      expect(rms).toBeGreaterThan(0.09);
-      expect(rms).toBeLessThan(0.11);
+      await waitAudioStable(page, 1);
+      await expect.poll(async () => {
+        const rms = await getRMS(page);
+        return rms > 0.09 && rms < 0.11;
+      }, { timeout: 6000 }).toBe(true);
     });
 
     test('+10dBオフセットが正しく適用されること', async ({ page }) => {
       await page.locator('input[value="sine1000Hz"]').check();
       await page.locator('#offset10dB').check();
-      await waitAudioStable(page, 5); // 窓幅120フレーム（約2秒）が確実に埋まるよう十分に待機
-      const rms = await getRMS(page);
       // 0.1 * 10^(10/20) = 0.1 * 3.162277... = 0.3162277...
-      expect(rms).toBeCloseTo(0.3162, 3);
+      await expect.poll(async () => await getRMS(page), { timeout: 6000 }).toBeCloseTo(0.3162, 3);
     });
 
     test('クリッピング警告が表示されること', async ({ page }) => {
@@ -276,13 +271,13 @@ test.describe('疑似音声発生器', () => {
     });
 
     test('サンプルレート・動的フィルタ情報・Peak dBFS・クレストファクタが表示されること', async ({ page }) => {
+      await page.locator('input[value="sine1000Hz"]').check();
+      await expect.poll(async () => await getRMS(page), { timeout: 5000 }).toBeCloseTo(0.1, 3);
+
       const srValue = page.locator('.data-label', { hasText: /^sampleRate:$/ }).locator('+ .data-value');
       const filterValue = page.locator('.data-label', { hasText: /^filter:$/ }).locator('+ .data-value');
       const peakValue = page.locator('.data-label', { hasText: /^peak:$/ }).locator('+ .data-value');
       const crestValue = page.locator('.data-label', { hasText: /^crest:$/ }).locator('+ .data-value');
-
-      await page.locator('input[value="sine1000Hz"]').check();
-      await waitAudioStable(page, 3);
 
       await expect(srValue).toHaveText(/^\d+ Hz$/);
       await expect(filterValue).toContainText('4次IIR + 97tap FIR');
@@ -294,11 +289,10 @@ test.describe('疑似音声発生器', () => {
       expect(sineCrest).toBeLessThan(3.2);
 
       await page.locator('input[value="pseudoAudio"]').check();
-      await waitAudioStable(page, 3);
-
-      const noiseCrestText = await crestValue.textContent();
-      const noiseCrest = parseFloat(noiseCrestText?.match(/([\d.]+)\s*dB/)?.[1] ?? '0');
-      expect(noiseCrest).toBeGreaterThan(6);
+      await expect.poll(async () => {
+        const noiseCrestText = await crestValue.textContent();
+        return parseFloat(noiseCrestText?.match(/([\d.]+)\s*dB/)?.[1] ?? '0');
+      }, { timeout: 5000 }).toBeGreaterThan(6);
     });
 
     test('ピークホールドリセットボタンとRキーショートカットが動作すること', async ({ page }) => {
@@ -353,22 +347,20 @@ test.describe('疑似音声発生器', () => {
       await page.locator('#calRefVoltageMv').fill('100');
 
       await page.locator('input[value="sine1000Hz"]').check();
-      await waitAudioStable(page, 3);
-
       const rmsVoltage = page.locator('.rms-voltage');
       await expect(rmsVoltage).toBeVisible();
-      const v1Text = await rmsVoltage.textContent();
-      const v1 = parseFloat(v1Text?.match(/([\d.]+)\s*mVrms/)?.[1] ?? '0');
-      expect(v1).toBeGreaterThan(95);
-      expect(v1).toBeLessThan(105);
+      await expect.poll(async () => {
+        const text = await rmsVoltage.textContent();
+        const v = parseFloat(text?.match(/([\d.]+)\s*mVrms/)?.[1] ?? '0');
+        return v > 95 && v < 105;
+      }, { timeout: 5000 }).toBe(true);
 
       await page.locator('#offset10dB').check();
-      await waitAudioStable(page, 3);
-
-      const v2Text = await rmsVoltage.textContent();
-      const v2 = parseFloat(v2Text?.match(/([\d.]+)\s*mVrms/)?.[1] ?? '0');
-      expect(v2).toBeGreaterThan(300);
-      expect(v2).toBeLessThan(335);
+      await expect.poll(async () => {
+        const text = await rmsVoltage.textContent();
+        const v = parseFloat(text?.match(/([\d.]+)\s*mVrms/)?.[1] ?? '0');
+        return v > 300 && v < 335;
+      }, { timeout: 5000 }).toBe(true);
 
       await page.locator('.cal-clear-btn').click();
       await expect(rmsVoltage).toBeHidden();
@@ -377,6 +369,62 @@ test.describe('疑似音声発生器', () => {
 
   test('ピークホールドリセットボタンは停止中に無効であること', async ({ page }) => {
     await expect(page.locator('.peak-reset-btn')).toBeDisabled();
+  });
+
+  test('ブラウザUIからWAVファイルをダウンロードできること', async ({ page }) => {
+    const fs = await import('node:fs');
+    await page.locator('.wav-export-section summary').click();
+    await page.locator('#wavSampleRate').selectOption('48000');
+    await page.locator('#wavDurationSec').fill('1');
+    await page.locator('#wavBitDepth').selectOption('24');
+
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('.wav-export-btn').click(),
+    ]);
+
+    expect(download.suggestedFilename()).toBe('pseudoAudio_48000Hz_1s_24bit.wav');
+    const filePath = await download.path();
+    expect(filePath).toBeTruthy();
+    const buf = fs.readFileSync(filePath!);
+    expect(buf.length).toBe(44 + 48000 * 3);
+    expect(buf.subarray(0, 4).toString('ascii')).toBe('RIFF');
+    expect(buf.subarray(8, 12).toString('ascii')).toBe('WAVE');
+    expect(buf.readUInt32LE(24)).toBe(48000);
+    expect(buf.readUInt16LE(34)).toBe(24);
+    await expect(page.locator('.wav-export-status')).toBeVisible();
+  });
+
+  test('PWA manifest と Service Worker オフライン動作が機能すること', async ({ page, context }) => {
+    const manifestResp = await page.request.get('/manifest.webmanifest');
+    expect(manifestResp.ok()).toBe(true);
+    const manifest = await manifestResp.json();
+    expect(manifest.display).toBe('standalone');
+
+    // Service Worker が登録・アクティブ化され、ページを制御するのを待つ
+    const hasActiveSw = await page.evaluate(async () => {
+      const reg = await navigator.serviceWorker.ready;
+      return !!reg.active;
+    });
+    expect(hasActiveSw).toBe(true);
+
+    let hasController = await page.evaluate(() => !!navigator.serviceWorker.controller);
+    if (!hasController) {
+      await page.reload();
+      hasController = await page.evaluate(() => !!navigator.serviceWorker.controller);
+    }
+    expect(hasController).toBe(true);
+
+    try {
+      await context.setOffline(true);
+      await page.reload();
+      await expect(page).toHaveTitle(/ITU-T G.227/);
+      await page.locator('.toggle-btn').click();
+      await page.locator('input[value="sine1000Hz"]').check();
+      await expect.poll(async () => await getRMS(page), { timeout: 5000 }).toBeCloseTo(0.1, 3);
+    } finally {
+      await context.setOffline(false);
+    }
   });
 
   test.describe('OfflineAudioContext によるブラウザ実フィルタ特性検証', () => {
