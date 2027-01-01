@@ -14,9 +14,5 @@
   "devDependencies": {
     "@playwright/test": "^1.66.1",
     "serve": "^14.2.4"
-  },
-  "overrides": {
-    "ajv": "^8.17.1",
-    "minimatch": "^9.0.0"
   }
 }
