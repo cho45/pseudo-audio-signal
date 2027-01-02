@@ -48,6 +48,7 @@ const appOptions = {
 			startError: '',
 			customFreq: 1000, // カスタム正弦波の周波数
 			isClipping: false,
+			clippedCount: 0,
 			sampleRate: null,
 			filterInfo: '',
 			lowSampleRateWarning: false,
@@ -132,23 +133,25 @@ const appOptions = {
 					channelCount: 1,
 				});
 				this.meterNode.onmeter = (stats) => {
+					// stop() 後の 40ms フェードアウト中や遅延配送メッセージで停止時表示が上書きされないようガード
+					if (!this.isStarted) return;
 					this.rms = stats.rms;
 					this.avg = stats.averageAbsolute;
 					this.rmsMovingAvg = stats.windowRms;
 					this.peak = stats.windowPeak;
-					if (stats.blockClippedCount > 0 || stats.blockPeak >= 1) {
+					this.clippedCount = stats.clippedCount;
+					if (stats.blockClippedCount > 0) {
 						this._clipHoldUntil = performance.now() + 2000;
 					}
 					this.isClipping = performance.now() < this._clipHoldUntil;
 				};
-				this.meterNode.onmeterreset = () => {
-					this.rms = 0;
-					this.avg = 0;
-					this.rmsMovingAvg = 0;
-					this.peak = 0;
-					this._clipHoldUntil = 0;
-					this.isClipping = false;
-				};
+				// stop() / resetMeasurements() 側で同期リセット済みのため onmeterreset は使わない
+				// （遅延配送された meter-reset で再開直後の表示が一瞬 0 に戻るのを防ぐ）
+
+				// 将来の 2ch 出力構成切替（L/R のみ・擬似バランス）と干渉しないよう、
+				// メータは本線と並列に分岐接続し、無音 GainNode(0) 経由で destination に終端して稼働を維持する
+				this.meterSinkGain = ctx.createGain();
+				this.meterSinkGain.gain.value = 0;
 
 				this.outGain = ctx.createGain();
 				this.outGain.gain.value = 0;
@@ -177,7 +180,13 @@ const appOptions = {
 				[
 					this.outGain,
 					this.offset10dBGain,
+					ctx.destination
+				].reduce((r, i) => (r.connect(i), i));
+
+				[
+					this.offset10dBGain,
 					this.meterNode,
+					this.meterSinkGain,
 					ctx.destination
 				].reduce((r, i) => (r.connect(i), i));
 
@@ -481,7 +490,7 @@ const appOptions = {
 			this.peak = 0;
 			this.rmsMovingAvg = 0;
 			this.isClipping = false;
-			this._msHistory = [];
+			this.clippedCount = 0;
 			if (this.meterNode) this.meterNode.reset();
 			this._clipHoldUntil = 0;
 			this._peakHoldPower = null;
@@ -494,7 +503,6 @@ const appOptions = {
 		},
 
 		resetMeasurements: function () {
-			this._msHistory = [];
 			this._peakHoldPower = null;
 			this._hasLivePower = false;
 			this._clipHoldUntil = 0;
@@ -503,6 +511,7 @@ const appOptions = {
 			this.avg = 0;
 			this.rmsMovingAvg = 0;
 			this.peak = 0;
+			this.clippedCount = 0;
 			if (this.meterNode) this.meterNode.reset();
 			this._lastDrawTime = 0;
 			this._lastAvgSampleTime = 0;
@@ -947,7 +956,6 @@ const appOptions = {
 		this._initPromise = null;
 		this._rafId = null;
 		this._stopTimerId = null;
-		this._msHistory = [];
 		this._rawPower = null;
 		this._livePower = null;
 		this._hasLivePower = false;
@@ -1062,6 +1070,12 @@ const appOptions = {
 			this._wavWorker.terminate();
 			this._wavWorker = null;
 		}
+		if (this.meterNode) {
+			this.meterNode.onmeter = null;
+			this.meterNode.onmeterreset = null;
+			this.meterNode = null;
+		}
+		this.meterSinkGain = null;
 		if (this.audioContext) {
 			this.audioContext.close();
 			this.audioContext = null;

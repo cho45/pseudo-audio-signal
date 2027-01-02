@@ -209,6 +209,8 @@ test.describe('疑似音声発生器', () => {
     await expect(btn).not.toHaveClass(/active/);
     const rms = await getRMS(page);
     expect(rms).toBe(0);
+    const peakText = await page.locator('.data-label', { hasText: /^peak:$/ }).locator('+ .data-value').textContent();
+    expect(peakText).toMatch(/^0\.00000/);
   });
 
   test('Start/Stop の素早い連続操作でエラーが発生しないこと', async ({ page }) => {
@@ -276,12 +278,18 @@ test.describe('疑似音声発生器', () => {
       await expect.poll(async () => await getRMS(page), { timeout: 6000 }).toBeCloseTo(0.3162, 3);
     });
 
-    test('クリッピング警告が表示されること', async ({ page }) => {
+    test('クリッピング警告と累積クリップサンプル数が表示されること', async ({ page }) => {
+      const clipsValue = page.locator('.data-label', { hasText: /^clips:$/ }).locator('+ .data-value');
       await page.locator('input[value="sine1000Hz"]').check();
       await page.locator('#gainValue').fill('0');
       await expect(page.locator('.clip-warning')).toBeVisible({ timeout: 3000 });
+      await expect.poll(async () => {
+        const text = await clipsValue.textContent();
+        return parseInt(text?.match(/(\d+)/)?.[1] ?? '0', 10);
+      }, { timeout: 3000 }).toBeGreaterThan(0);
 
       await page.locator('#gainValue').fill('-20');
+      await expect(clipsValue).toHaveText('0 samples');
       await expect(page.locator('.clip-warning')).toBeHidden({ timeout: 5000 });
     });
 

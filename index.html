@@ -297,6 +297,10 @@
                 font-weight: 500;
                 text-align: left;
             }
+            .clip-count-alert {
+                color: #c62828;
+                font-weight: 700;
+            }
             .gain-group {
                 display: flex;
                 align-items: center;
@@ -616,6 +620,7 @@
 						<span class="data-label">rms:</span> <span class="data-value">{{ rms.toFixed(5) }}</span>
 						<span class="data-label">avg:</span> <span class="data-value">{{ avg.toFixed(5) }}</span>
 						<span class="data-label">peak:</span> <span class="data-value">{{ peak.toFixed(5) }} ({{ peakDbfs }} dBFS)</span>
+						<span class="data-label">clips:</span> <span class="data-value" :class="{ 'clip-count-alert': clippedCount > 0 }">{{ clippedCount }} samples</span>
 						<span class="data-label">crest:</span> <span class="data-value">{{ crestFactorDisplay }}</span>
 						<span class="data-label">rate:</span> <span class="data-value">{{ effectiveGainRate.toFixed(5) }}<template v-if="effectiveGainDb !== null"> ({{ effectiveGainDb.toFixed(1) }} dB<template v-if="offset10dB"> / +10dB含む</template>)</template></span>
 						<span class="data-label">sampleRate:</span> <span class="data-value">{{ sampleRate ? sampleRate + ' Hz' : '---' }}</span>

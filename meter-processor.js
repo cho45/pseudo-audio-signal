@@ -5,17 +5,18 @@ class AudioMeterProcessor extends AudioWorkletProcessor {
 	constructor(options) {
 		super();
 		const processorOptions = options?.processorOptions ?? {};
+		const publishIntervalMs = processorOptions.publishIntervalMs ?? 100;
+		if (!Number.isFinite(publishIntervalMs) || publishIntervalMs <= 0) {
+			throw new RangeError(`Invalid publishIntervalMs: ${publishIntervalMs}`);
+		}
 		this.meter = new AudioMeter({
 			sampleRate: globalThis.sampleRate,
 			windowSeconds: processorOptions.windowSeconds ?? 2,
-			publishIntervalSeconds: processorOptions.publishIntervalMs
-				? processorOptions.publishIntervalMs / 1000
-				: 0.1,
 		});
 		this.elapsedSamples = 0;
 		this.publishIntervalSamples = Math.max(
 			1,
-			Math.round(globalThis.sampleRate * (processorOptions.publishIntervalMs ?? 100) / 1000)
+			Math.round(globalThis.sampleRate * publishIntervalMs / 1000)
 		);
 
 		this.port.onmessage = (event) => {

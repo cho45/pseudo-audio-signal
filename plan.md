@@ -56,9 +56,20 @@
 
 実際の無線機試験（総務省 別表第三十五 等）の運用精度と作業効率を向上。
 
-- [ ] **メータ専用 `AudioWorklet` の導入**
-  - `requestAnimationFrame` 依存の読み取り（フォアグラウンドでの約 10 回重複カウント、バックグラウンドタブ・スリープ時の 1 fps 以下スロットリングによる 80% 超のクリッピング見逃し）を解消する
-  - DSP 本体は触らず出力段に分岐接続し、サンプル単位の True RMS / True Peak / 累積クリップサンプル数を常時監視する
+- [x] **メータ専用 `AudioWorklet` の導入**
+  - `requestAnimationFrame` 依存の読み取り（フォアグラウンドでの約 10 回重複カウント、バックグラウンドタブ・スリープ時の 1 fps 以下スロットリングによる 80% 超のクリッピング見逃し）を解消
+  - `meter-core.js` / `meter-processor.js` / `meter-node.js` の 3 層に分離し、単体テスト（`tests/meter-core.test.mjs`）と `sw.js`（`g227-signal-v3`）への追加まで完了
+- [x] **メータ `AudioWorklet` のレビュー指摘対応（リアルタイム安全性・バグ修正・UI活用）**
+  - **停止時のレースコンディション修正 (`script.js`)**: `meterNode.onmeter` に `if (!this.isStarted) return;` ガードを追加（`stop()` 後の 40 ms フェードアウト中や遅延配送メッセージで停止時の `0` 表示が非ゼロ値へ上書きされる問題を解消）
+  - **オーディオレンダリングスレッドのリアルタイム安全性・性能改善 (`meter-core.js` / `meter-processor.js`)**:
+    - `windowRing` の毎クォンタム `push({...})` / `shift()`（O(N) 配列シフト＋GC 誘発）および 2 重の全走査を、固定長 TypedArray リングバッファ（ゼロ GC・O(1) 更新）へ置換
+    - `push()` 末尾での不要な `this.snapshot()` 呼び出しを削除
+    - 送信時の 1 パス走査で `windowSumSq` を算出する方式に変更し、加減算ドリフトによる `Math.sqrt` の `NaN` リスクを完全に排除。`while` 終了条件も `ringCount > 1` に統一
+    - 未使用フィールド／引数（`publishIntervalSeconds`, `cumulativeSumSq`, `cumulativeAbsSum`）、毎サンプルの不要な `Number()` 変換、および JSDoc の `true-peak` 表記（サンプルピークへ訂正）を整理
+  - **累積クリップ数の UI 活用と残存整理 (`script.js` / `index.html`)**:
+    - 累積クリップサンプル数（`clippedCount`）を `clips:` 行として UI 表示（クリップ発生時は赤太字で強調）
+    - 残存デッドコード `this._msHistory` を削除し、`unmounted()` で `meterNode.onmeter` / `onmeterreset` を解放
+  - **将来の出力チャンネル構成選択との整合 (`script.js`)**: `meterNode` を本線から並列分岐（無音 `GainNode(0)` 経由で `destination` 終端）する構成に変更済み
 - [ ] **出力 DAC のアプリ内直接選択 (`AudioContext.setSinkId()`)**
   - 対応ブラウザで USB DAC を明示選択できるようにし、PC 内蔵スピーカーからの大音量ノイズ誤爆を防止する
   - デバイス変更時のサンプルレート変化にも追従する
@@ -84,6 +95,8 @@
 
 ## 推奨着手順
 
-1. **項目 1（最優先・低コスト・高効果）**: 起動エラー UI 通知、Vue 本番ビルド化／ローカル同梱、`customFreq` ナイキスト制限、クリッピング目安 `-15 dB` 改定、`effectiveGainRate` 表示、`/favicon.ico` 削除、`smoothingTimeConstant` 明示、CI の `git diff` 検証
-2. **項目 2（高インパクト）**: G.227 フィルタの SOS 2段化、WAV 生成のチャンク処理＋Web Worker 化
-3. **項目 3（測定器としての完成度向上）**: メータ専用 `AudioWorklet`、スペクトラム対数ビンパワー平均表示、`setSinkId()` 出力先選択、チャンネルモード切替、リファレンス記憶
+※ 項目 1・項目 2・スペクトラム対数ビンパワー集約/Welch 平均・メータ `AudioWorklet`（レビュー指摘対応まで）完了済み。残りは測定器 UX 機能のみ。
+
+1. **`setSinkId()` 出力先選択**: USB DAC のアプリ内直接選択とデバイス変更追従
+2. **出力チャンネル構成切替**: `L+R` / `L のみ` / `R のみ` / 擬似バランス（`L=+x, R=-x`）
+3. **基準レベル記憶**: リファレンス相対 dB 操作モード
