@@ -7,18 +7,18 @@ ITU-T G.227 疑似音声信号発生器
 
 ## 仕組みや利用技術
 
-WebAudio で音声を生成しています。白色雑音を生成するために <a href="https://caniuse.com/mdn-api_audioworkletnode">AudioWorkletNode</a> を使用しています（主要ブラウザで広くサポート）。
+WebAudio で音声を生成し、白色雑音の生成とレベル計測に [AudioWorkletNode](https://caniuse.com/mdn-api_audioworkletnode) を使用しています。
 
 **注意**: AudioWorklet は HTTPS 環境または localhost でのみ動作します。
 
 ### 主な機能
 
-- **サンプルレート非依存の動的フィルタ設計**: ブラウザ上で実行環境のサンプルレート（44.1k / 48k / 88.2k / 96k / 192kHz 等）に合わせて G.227 フィルタ係数を動的生成
-- **スペクトラム表示**: 20Hz〜20kHz 対数スケール、DPR 対応、対数ビンパワー集約（`1/24 oct` / `1/12 oct` / ピクセル幅 / 生 FFT）、線形パワー時間平均（Welch 的平均）トレース、電話音声帯域の網掛け、ITU-T G.227 理論曲線と ±2dB 許容帯のオーバーレイ、ピークホールド・時間平均リセット（`R` キー対応）
-- **測定器向け表示・保護**: RMS / Peak の dBFS 表示、クレストファクタ（dB）表示、クリッピング警告（ピーク ≥ 1.0 / 0 dBFS 超過）
+- **動的フィルタ設計**: 実行環境の `AudioContext.sampleRate`（44.1k / 48k / 88.2k / 96k / 192kHz 等）に合わせて G.227 フィルタ係数を生成
+- **スペクトラム表示**: 20Hz〜20kHz 対数スケール、DPR 対応、対数ビンパワー集約（`1/24 oct` / `1/12 oct` / ピクセル幅 / 生 FFT）、時間平均（Welch 法）、電話音声帯域の網掛け、ITU-T G.227 理論曲線と ±2dB 許容帯のオーバーレイ、ピークホールド・時間平均リセット（`R` キー）
+- **レベル計測・警告**: RMS / Peak の dBFS 表示、クレストファクタ（dB）、累積クリップサンプル数、ヘッドルーム事前警告、クリッピング警告（ピーク ≥ 1.0）
 - **基準電圧校正（任意）**: 基準ゲインと実測電圧（mVrms）を入力すると推定出力電圧を併記（`localStorage` に保存）
-- **WAVファイル書き出し**: ブラウザ UI（Web Worker による非同期生成・進捗／キャンセル対応）または CLI（`npm run generate:wav`）からチャンク／ストリーム処理で 16/24-bit モノラル PCM（16-bit は TPDF ディザ付き）および 32-bit IEEE float WAV を生成
-- **PWA オフライン対応**: Service Worker + Web App Manifest に加え、Vue 3 本番ビルドを `vendor/` にローカル同梱し外部 CDN 依存ゼロで動作
+- **WAVファイル書き出し**: ブラウザ UI（Web Worker、進捗・キャンセル対応）または CLI（`npm run generate:wav`）から 16/24-bit モノラル PCM（16-bit は TPDF ディザ付き）および 32-bit IEEE float WAV を生成
+- **オフライン対応**: Service Worker + Web App Manifest、Vue 3 本番ビルドを `vendor/` に同梱し外部リソースなしで動作
 
 ## 測定器としての使用方法
 
@@ -30,7 +30,7 @@ WebAudio で音声を生成しています。白色雑音を生成するため�
 
 <img src="./docs/G.227-curve.png">
 
-ITU-T G.227 記載のアナログフィルタを厳密に因数分解し、双一次変換による2次セクション（SOS）×2段のデジタルIIRフィルタと97タップの対称FIRフィルタで補正しています。設計手法の検証は Jupyter Notebook で行い、同じアルゴリズムを [g227-filter.js](./g227-filter.js) に実装してブラウザ実行時に `AudioContext.sampleRate` に応じて係数を動的生成しています。
+ITU-T G.227 のアナログ伝達関数を 2次セクション（SOS）×2段へ因数分解して双一次変換し、97タップの対称 FIR フィルタで補正しています。係数は [g227-filter.js](./g227-filter.js) で実行環境の `AudioContext.sampleRate` に応じて生成します。
 
 理論特性に対する誤差（RMSE）:
 
@@ -48,7 +48,7 @@ ITU-T G.227 記載のアナログフィルタを厳密に因数分解し、双�
 | G.227 Figure 2 範囲 (50Hz-10kHz) | +0.0000 dB (+0.000%) | +0.0000 dB (+0.000%) | +0.0000 dB (+0.000%) |
 | 電話音声帯域 (300Hz-3.4kHz) | +0.0003 dB (+0.008%) | +0.0003 dB (+0.007%) | +0.0002 dB (+0.004%) |
 
-- https://nbviewer.jupyter.org/github/cho45/pseudo-audio-signal/blob/master/docs/03-iir-fir.ipynb
+- 設計時の検証ノートブック: https://nbviewer.jupyter.org/github/cho45/pseudo-audio-signal/blob/master/docs/03-iir-fir.ipynb
 
 ## 実装アーキテクチャ
 
@@ -64,19 +64,17 @@ AudioWorklet   filter.sos       filter.fir   filter.normalizationFactor
 
 ### 雑音発生方式
 
-ホワイトノイズ生成には **Box-Muller変換** を使用し、正規分布に従う高品質な雑音を生成しています。
+ホワイトノイズ生成には **Box-Muller変換** を使用し、正規分布に従う雑音を生成しています。
 
 ### フィルタ係数
 
-実行時は [g227-filter.js](./g227-filter.js) の `designG227Filter(audioContext.sampleRate)` によって、44.1k / 48k / 88.2k / 96k / 192kHz など任意のサンプルレートに対応する係数をその場で算出します。
-
-`coeffs.json` はリポジトリには含めず、必要に応じて [scripts/generate_coeffs.js](./scripts/generate_coeffs.js) で生成します（`npm run generate:coeffs` または `--stdout`）。CI では以下のようにパイプで直接 `scripts/verify_coeffs.py --test --input -` に渡して理論特性との誤差を検証しています：
+実行時は [g227-filter.js](./g227-filter.js) の `designG227Filter(audioContext.sampleRate)` で係数を算出します。CI では [scripts/generate_coeffs.js](./scripts/generate_coeffs.js) の出力を `scripts/verify_coeffs.py` にパイプして理論特性との誤差を検証しています：
 
 ```bash
 node scripts/generate_coeffs.js --stdout | uv run --python 3.12 --with numpy --with scipy scripts/verify_coeffs.py --test --input -
 ```
 
-### WebAudio API実装
+### WebAudio API 実装
 
 ```javascript
 import { designG227Filter } from './g227-filter.js';
@@ -96,13 +94,13 @@ firFilter.normalize = false;
 firFilter.buffer = firBuffer;
 ```
 
-この2段階のフィルタリングと Parseval の定理に基づく正規化係数（`filter.normalizationFactor`）により、ITU-T G.227の理論特性を高精度で実現しています。
+Parseval の定理に基づく正規化係数（`filter.normalizationFactor`）により、フィルタ出力の RMS を `1.0` に正規化しています。
 
 ### メータ AudioWorklet
 
-ライブメータは [`meter-core.js`](./meter-core.js)、[`meter-processor.js`](./meter-processor.js)、[`meter-node.js`](./meter-node.js) に分離しています。メータは G.227、波形生成、WAV、Vue UI などのプロジェクト固有コードに依存せず、任意のAudioContextグラフへパススルーノードとして接続できます。
+ライブメータは [meter-core.js](./meter-core.js)、[meter-processor.js](./meter-processor.js)、[meter-node.js](./meter-node.js) で構成され、出力段から分岐して無音 `GainNode(0)` 経由で終端しています。
 
-`meter-core.js` は複数チャンネルのサンプルを集計し、送信間隔ごとの RMS・平均絶対値・ピーク、設定可能なスライディングウィンドウ RMS・ピーク、累積クリップサンプル数を算出します。ブラウザ側のメインスレッドは統計だけを受け取るため、`requestAnimationFrame` の速度やタブの可視性に左右されないサンプルベースの計測を提供します。
+`meter-core.js` は固定長 TypedArray の循環バッファを使い、送信間隔ごとの RMS・平均絶対値、スライディングウィンドウ RMS・サンプルピーク、累積クリップサンプル数を集計します。メインスレッド側は統計値のみを受け取るため、`requestAnimationFrame` の間隔やタブの可視性に依存せずに全サンプルを計測できます。
 
 ## 開発・テスト
 
@@ -116,7 +114,7 @@ npm run test:unit
 # 全テスト (ユニットテスト + Playwright E2E / OfflineAudioContext 検証)
 npm test
 
-# coeffs.json のローカル生成（必要な場合のみ / gitignore 対象）
+# フィルタ係数 JSON の出力（検証・分析用）
 npm run generate:coeffs
 
 # WAV ファイルの生成 (例: 48kHz / 60秒 / -20dB / 24bit)
