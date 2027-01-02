@@ -1,5 +1,6 @@
 import { createApp } from 'vue';
 import { NoiseNode } from "./noise-node.js";
+import { MeterNode } from "./meter-node.js";
 import {
 	SPECTRUM_F_MIN,
 	SPECTRUM_F_MAX,
@@ -82,6 +83,7 @@ const appOptions = {
 					throw new Error('AudioWorklet が利用できません（HTTPS または localhost 環境で開いてください）');
 				}
 				await NoiseNode.addModule(ctx);
+				await MeterNode.addModule(ctx);
 
 				const sr = ctx.sampleRate;
 				const filter = designG227Filter(sr);
@@ -124,6 +126,29 @@ const appOptions = {
 
 				this.offset10dBGain = ctx.createGain();
 				this.offset10dBGain.gain.value = 1;
+				this.meterNode = new MeterNode(ctx, {
+					windowSeconds: 2,
+					publishIntervalMs: 100,
+					channelCount: 1,
+				});
+				this.meterNode.onmeter = (stats) => {
+					this.rms = stats.rms;
+					this.avg = stats.averageAbsolute;
+					this.rmsMovingAvg = stats.windowRms;
+					this.peak = stats.windowPeak;
+					if (stats.blockClippedCount > 0 || stats.blockPeak >= 1) {
+						this._clipHoldUntil = performance.now() + 2000;
+					}
+					this.isClipping = performance.now() < this._clipHoldUntil;
+				};
+				this.meterNode.onmeterreset = () => {
+					this.rms = 0;
+					this.avg = 0;
+					this.rmsMovingAvg = 0;
+					this.peak = 0;
+					this._clipHoldUntil = 0;
+					this.isClipping = false;
+				};
 
 				this.outGain = ctx.createGain();
 				this.outGain.gain.value = 0;
@@ -152,6 +177,7 @@ const appOptions = {
 				[
 					this.outGain,
 					this.offset10dBGain,
+					this.meterNode,
 					ctx.destination
 				].reduce((r, i) => (r.connect(i), i));
 
@@ -164,7 +190,6 @@ const appOptions = {
 
 				const binCount = this.analyser.frequencyBinCount;
 				this._freqData = new Float32Array(binCount);
-				this._timeData = new Float32Array(this.analyser.fftSize);
 				this._rawPower = new Float64Array(binCount);
 				this._livePower = new Float64Array(binCount);
 				this._hasLivePower = false;
@@ -457,6 +482,7 @@ const appOptions = {
 			this.rmsMovingAvg = 0;
 			this.isClipping = false;
 			this._msHistory = [];
+			if (this.meterNode) this.meterNode.reset();
 			this._clipHoldUntil = 0;
 			this._peakHoldPower = null;
 			this._hasLivePower = false;
@@ -473,6 +499,11 @@ const appOptions = {
 			this._hasLivePower = false;
 			this._clipHoldUntil = 0;
 			this.isClipping = false;
+			this.rms = 0;
+			this.avg = 0;
+			this.rmsMovingAvg = 0;
+			this.peak = 0;
+			if (this.meterNode) this.meterNode.reset();
 			this._lastDrawTime = 0;
 			this._lastAvgSampleTime = 0;
 			if (this._welchAverager) this._welchAverager.reset();
@@ -611,7 +642,6 @@ const appOptions = {
 			const range = minDb - maxDb;
 			const floorDb = minDb - 10;
 			const freqData = this._freqData;
-			const timeData = this._timeData;
 			const rawPower = this._rawPower;
 			const livePower = this._livePower;
 			const welch = this._welchAverager;
@@ -714,42 +744,6 @@ const appOptions = {
 						drawBucketTrace(buckets, bucketDb, '#e65100', 2.0, height);
 					}
 				}
-
-				// 時間領域データによる計測
-				this.analyser.getFloatTimeDomainData(timeData);
-				let sumAbs = 0;
-				let sumSq = 0;
-				let maxAbs = 0;
-				const timeLen = timeData.length;
-				for (let i = 0; i < timeLen; i++) {
-					const sample = timeData[i];
-					const abs = Math.abs(sample);
-					sumAbs += abs;
-					sumSq += sample * sample;
-					if (abs > maxAbs) maxAbs = abs;
-				}
-				const ms = sumSq / timeLen;
-				this.avg = sumAbs / timeLen;
-				this.rms = Math.sqrt(ms);
-				this.peak = maxAbs;
-
-				// 移動平均の計算（時間ベース2秒間、二乗平均から平方根を算出）
-				this._msHistory.push({ t: nowMs, ms });
-				const cutoff = nowMs - 2000;
-				while (this._msHistory.length > 1 && this._msHistory[0].t < cutoff) {
-					this._msHistory.shift();
-				}
-				let msSum = 0;
-				for (let i = 0; i < this._msHistory.length; i++) {
-					msSum += this._msHistory[i].ms;
-				}
-				this.rmsMovingAvg = Math.sqrt(msSum / this._msHistory.length);
-
-				// クリッピング検出（2秒間ラッチ）
-				if (maxAbs >= 1.0) {
-					this._clipHoldUntil = nowMs + 2000;
-				}
-				this.isClipping = nowMs < this._clipHoldUntil;
 
 				this._rafId = requestAnimationFrame(draw);
 			};
@@ -965,7 +959,6 @@ const appOptions = {
 		this._lastAvgSampleTime = 0;
 		this._lastDrawTime = 0;
 		this._freqData = null;
-		this._timeData = null;
 		this._binFreqs = null;
 		this._spectrumFMin = SPECTRUM_F_MIN;
 		this._spectrumFMax = SPECTRUM_F_MAX;

@@ -98,6 +98,12 @@ firFilter.buffer = firBuffer;
 
 この2段階のフィルタリングと Parseval の定理に基づく正規化係数（`filter.normalizationFactor`）により、ITU-T G.227の理論特性を高精度で実現しています。
 
+### メータ AudioWorklet
+
+ライブメータは [`meter-core.js`](./meter-core.js)、[`meter-processor.js`](./meter-processor.js)、[`meter-node.js`](./meter-node.js) に分離しています。メータは G.227、波形生成、WAV、Vue UI などのプロジェクト固有コードに依存せず、任意のAudioContextグラフへパススルーノードとして接続できます。
+
+`meter-core.js` は複数チャンネルのサンプルを集計し、送信間隔ごとの RMS・平均絶対値・ピーク、設定可能なスライディングウィンドウ RMS・ピーク、累積クリップサンプル数を算出します。ブラウザ側のメインスレッドは統計だけを受け取るため、`requestAnimationFrame` の速度やタブの可視性に左右されないサンプルベースの計測を提供します。
+
 ## 開発・テスト
 
 ```bash
