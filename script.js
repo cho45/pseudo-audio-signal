@@ -13,6 +13,7 @@ import {
 	formatDbfs,
 	calcCrestFactorDb,
 	calcCalibratedVoltageMv,
+	normalizeOutputDevices,
 } from "./measurement-utils.js";
 import {
 	dbToLinearPower,
@@ -23,6 +24,7 @@ import {
 
 const TEXT_INPUT_TYPES = new Set(['number', 'text', 'search', 'email', 'url', 'tel', 'password']);
 const STORAGE_KEY_CAL = 'pseudo-audio-signal:calibration';
+const STORAGE_KEY_SINK = 'pseudo-audio-signal:sink';
 
 function setParamSmooth(param, value, now, tau = 0.005) {
 	if (typeof param.cancelAndHoldAtTime === 'function') {
@@ -52,6 +54,12 @@ const appOptions = {
 			sampleRate: null,
 			filterInfo: '',
 			lowSampleRateWarning: false,
+			supportsSinkId: false,
+			outputDevices: [],
+			selectedSinkId: '',
+			hasUnnamedOutputDevices: false,
+			isSwitchingSink: false,
+			sinkStatus: '',
 			calRefGainDb: -20,
 			calRefVoltageMv: '',
 			wavSampleRate: 48000,
@@ -76,10 +84,69 @@ const appOptions = {
 			return this._initPromise;
 		},
 
+		setSelectedSinkSilent: function (sinkId) {
+			if (this.selectedSinkId === sinkId) return;
+			this._skipNextSinkWatch = true;
+			this.selectedSinkId = sinkId;
+		},
+
+		closeAudioGraph: async function () {
+			this.stopDrawing();
+			if (this._stopTimerId !== null) {
+				clearTimeout(this._stopTimerId);
+				this._stopTimerId = null;
+			}
+			if (this.meterNode) {
+				this.meterNode.onmeter = null;
+				this.meterNode.onmeterreset = null;
+				this.meterNode = null;
+			}
+			this.meterSinkGain = null;
+			this.analyser = null;
+			this.outGain = null;
+			this.offset10dBGain = null;
+			this.oscillatorNode = null;
+			this.oscillatorGain = null;
+			this.noiseNode = null;
+			this.pseudoAudioGain = null;
+			this.whitenoiseGain = null;
+			this.iirFilterNode1 = null;
+			this.iirFilterNode2 = null;
+			this.firFilterNode = null;
+			this._initPromise = null;
+			const ctx = this.audioContext;
+			this.audioContext = null;
+			this.sampleRate = null;
+			this.filterInfo = '';
+			this.lowSampleRateWarning = false;
+			if (ctx) {
+				await ctx.close().catch(() => {});
+			}
+		},
+
 		_initAudioGraph: async function () {
-			const ctx = new AudioContext();
+			const sinkId = this.supportsSinkId && this.selectedSinkId ? this.selectedSinkId : '';
+			let ctx;
+			if (sinkId) {
+				try {
+					ctx = new AudioContext({ sinkId });
+				} catch {
+					ctx = new AudioContext();
+				}
+			} else {
+				ctx = new AudioContext();
+			}
 			this.audioContext = ctx;
 			try {
+				if (sinkId && typeof ctx.setSinkId === 'function' && ctx.sinkId !== sinkId) {
+					try {
+						await ctx.setSinkId(sinkId);
+					} catch {
+						this.setSelectedSinkSilent('');
+						this.saveSinkSelection('');
+						this.sinkStatus = '選択されていた出力デバイスが利用できないため、システム既定に切り替えました';
+					}
+				}
 				if (!ctx.audioWorklet) {
 					throw new Error('AudioWorklet が利用できません（HTTPS または localhost 環境で開いてください）');
 				}
@@ -543,6 +610,108 @@ const appOptions = {
 			}
 		},
 
+		saveSinkSelection: function (sinkId = this.selectedSinkId) {
+			try {
+				if (sinkId) {
+					localStorage.setItem(STORAGE_KEY_SINK, sinkId);
+				} else {
+					localStorage.removeItem(STORAGE_KEY_SINK);
+				}
+			} catch {
+				// Ignore storage errors
+			}
+		},
+
+		refreshOutputDevices: async function ({ isDeviceChange = false, restoreSaved = false } = {}) {
+			if (!this.supportsSinkId || !navigator.mediaDevices?.enumerateDevices) return;
+			try {
+				const raw = await navigator.mediaDevices.enumerateDevices();
+				const { devices, hasUnnamed } = normalizeOutputDevices(raw);
+				this.outputDevices = devices;
+				this.hasUnnamedOutputDevices = hasUnnamed;
+
+				if (restoreSaved) {
+					let saved = '';
+					try {
+						saved = localStorage.getItem(STORAGE_KEY_SINK) || '';
+					} catch {
+						saved = '';
+					}
+					if (saved && devices.some((d) => d.deviceId === saved)) {
+						this.setSelectedSinkSilent(saved);
+					} else if (saved) {
+						this.saveSinkSelection('');
+					}
+					return;
+				}
+
+				if (this.selectedSinkId && !devices.some((d) => d.deviceId === this.selectedSinkId)) {
+					if (isDeviceChange) {
+						if (this.isStarted) {
+							this.stop();
+						}
+						await this.closeAudioGraph();
+						this.setSelectedSinkSilent('');
+						this.saveSinkSelection('');
+						this.sinkStatus = '選択中の出力デバイスが切断されたため停止し、システム既定に戻しました';
+					} else {
+						this.setSelectedSinkSilent('');
+						this.saveSinkSelection('');
+					}
+				}
+			} catch (err) {
+				this.sinkStatus = `出力デバイス一覧の取得に失敗しました: ${err?.message || err}`;
+			}
+		},
+
+		requestDeviceLabels: async function () {
+			if (!navigator.mediaDevices?.getUserMedia) {
+				this.sinkStatus = 'この環境ではデバイス名取得が利用できません';
+				return;
+			}
+			let stream = null;
+			try {
+				stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+			} catch {
+				this.sinkStatus = 'マイク権限が拒否されたためデバイス名を取得できませんでした';
+				return;
+			} finally {
+				if (stream) {
+					for (const track of stream.getTracks()) {
+						track.stop();
+					}
+				}
+			}
+			this.sinkStatus = '';
+			await this.refreshOutputDevices();
+		},
+
+		handleSinkChange: async function () {
+			this.saveSinkSelection();
+			this.sinkStatus = '';
+			if (!this.audioContext && !this._initPromise) {
+				return;
+			}
+			this.isSwitchingSink = true;
+			const wasStarted = this.isStarted;
+			try {
+				if (wasStarted && this.audioContext && this.outGain) {
+					setParamSmooth(this.outGain.gain, 0, this.audioContext.currentTime, 0.005);
+					await new Promise((resolve) => setTimeout(resolve, 35));
+				}
+				const shouldRestart = wasStarted && this.isStarted;
+				await this.closeAudioGraph();
+				if (shouldRestart) {
+					await this.start();
+				}
+			} catch (err) {
+				this.isStarted = false;
+				this.sinkStatus = `出力デバイスの切替に失敗しました: ${err?.message || err}`;
+			} finally {
+				this.isSwitchingSink = false;
+			}
+		},
+
 		saveCalibration: function () {
 			try {
 				if (this.isCalibrated) {
@@ -977,6 +1146,8 @@ const appOptions = {
 		this._resizeObserver = null;
 		this._onWindowResize = null;
 		this._wavWorker = null;
+		this._skipNextSinkWatch = false;
+		this._onDeviceChange = null;
 
 		this.syncCanvasSize();
 		const handleResize = () => {
@@ -1044,6 +1215,25 @@ const appOptions = {
 			this.drawGrid();
 		});
 
+		this.supportsSinkId =
+			typeof AudioContext !== 'undefined' &&
+			typeof AudioContext.prototype.setSinkId === 'function' &&
+			typeof navigator.mediaDevices?.enumerateDevices === 'function';
+		if (this.supportsSinkId) {
+			this.refreshOutputDevices({ restoreSaved: true });
+			this._onDeviceChange = () => {
+				this.refreshOutputDevices({ isDeviceChange: true });
+			};
+			navigator.mediaDevices.addEventListener?.('devicechange', this._onDeviceChange);
+		}
+		this.$watch('selectedSinkId', () => {
+			if (this._skipNextSinkWatch) {
+				this._skipNextSinkWatch = false;
+				return;
+			}
+			this.handleSinkChange();
+		});
+
 		if ('serviceWorker' in navigator) {
 			navigator.serviceWorker.register('./sw.js').catch((err) => {
 				console.warn('Service Worker registration failed:', err);
@@ -1061,25 +1251,15 @@ const appOptions = {
 			window.removeEventListener('resize', this._onWindowResize);
 			this._onWindowResize = null;
 		}
-		this.stopDrawing();
-		if (this._stopTimerId !== null) {
-			clearTimeout(this._stopTimerId);
-			this._stopTimerId = null;
+		if (this._onDeviceChange) {
+			navigator.mediaDevices?.removeEventListener?.('devicechange', this._onDeviceChange);
+			this._onDeviceChange = null;
 		}
 		if (this._wavWorker) {
 			this._wavWorker.terminate();
 			this._wavWorker = null;
 		}
-		if (this.meterNode) {
-			this.meterNode.onmeter = null;
-			this.meterNode.onmeterreset = null;
-			this.meterNode = null;
-		}
-		this.meterSinkGain = null;
-		if (this.audioContext) {
-			this.audioContext.close();
-			this.audioContext = null;
-		}
+		this.closeAudioGraph();
 	}
 };
 

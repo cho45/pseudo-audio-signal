@@ -23,6 +23,7 @@ import {
 	formatDbfs,
 	calcCrestFactorDb,
 	calcCalibratedVoltageMv,
+	normalizeOutputDevices,
 } from '../measurement-utils.js';
 
 function runCascadeImpulse(sos, fir, length = 4096) {
@@ -277,4 +278,29 @@ test('measurement-utils helpers handle valid and edge-case inputs', () => {
 	assert.equal(calcCalibratedVoltageMv(0.1, -20, -10), null);
 	assert.ok(Math.abs(calcCalibratedVoltageMv(0.1, -20, 100) - 100) < 1e-9);
 	assert.ok(Math.abs(calcCalibratedVoltageMv(0.1 * Math.sqrt(10), -20, 100) - 316.2278) < 0.001);
+});
+
+test('normalizeOutputDevices filters, deduplicates, and labels audio outputs', () => {
+	assert.deepEqual(normalizeOutputDevices(null), { devices: [], hasUnnamed: false });
+	assert.deepEqual(normalizeOutputDevices([]), { devices: [], hasUnnamed: true });
+
+	const res = normalizeOutputDevices([
+		{ kind: 'audioinput', deviceId: 'mic-1', label: 'Mic' },
+		{ kind: 'audiooutput', deviceId: '', label: 'Empty ID' },
+		{ kind: 'audiooutput', deviceId: 'default', label: 'System Default' },
+		{ kind: 'audiooutput', deviceId: 'dac-1', label: '  USB DAC 96k  ' },
+		{ kind: 'audiooutput', deviceId: 'dac-1', label: 'Duplicate' },
+		{ kind: 'audiooutput', deviceId: 'dac-2', label: '   ' },
+	]);
+
+	assert.equal(res.hasUnnamed, true);
+	assert.deepEqual(res.devices, [
+		{ deviceId: 'dac-1', label: 'USB DAC 96k', hasLabel: true },
+		{ deviceId: 'dac-2', label: '出力デバイス 2', hasLabel: false },
+	]);
+
+	const named = normalizeOutputDevices([
+		{ kind: 'audiooutput', deviceId: 'dac-1', label: 'USB DAC' },
+	]);
+	assert.equal(named.hasUnnamed, false);
 });

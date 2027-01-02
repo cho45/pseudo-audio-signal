@@ -42,3 +42,37 @@ export function calcCalibratedVoltageMv(rms, refGainDb, refVoltageMv) {
 	const refRms = Math.pow(10, gDb / 20);
 	return rms * (vMv / refRms);
 }
+
+/**
+ * Normalize MediaDeviceInfo[] into unique audio output entries, excluding the
+ * browser's implicit default aliases ('', 'default') since the UI provides its own option.
+ */
+export function normalizeOutputDevices(rawDevices) {
+	if (!Array.isArray(rawDevices)) {
+		return { devices: [], hasUnnamed: false };
+	}
+	const seen = new Set();
+	const devices = [];
+	let hasUnnamed = false;
+
+	for (const item of rawDevices) {
+		if (!item || item.kind !== 'audiooutput') continue;
+		const id = typeof item.deviceId === 'string' ? item.deviceId : '';
+		if (!id || id === 'default' || seen.has(id)) continue;
+		seen.add(id);
+
+		const rawLabel = typeof item.label === 'string' ? item.label.trim() : '';
+		const hasLabel = rawLabel.length > 0;
+		if (!hasLabel) hasUnnamed = true;
+		devices.push({
+			deviceId: id,
+			label: hasLabel ? rawLabel : `出力デバイス ${devices.length + 1}`,
+			hasLabel,
+		});
+	}
+
+	if (devices.length === 0) {
+		hasUnnamed = true;
+	}
+	return { devices, hasUnnamed };
+}
