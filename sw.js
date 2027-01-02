@@ -1,4 +1,4 @@
-const CACHE_NAME = 'g227-signal-v2';
+const CACHE_NAME = 'g227-signal-v3';
 
 const LOCAL_ASSETS = [
 	'./',
@@ -9,6 +9,9 @@ const LOCAL_ASSETS = [
 	'./spectrum-utils.js',
 	'./noise-node.js',
 	'./noise-processor.js',
+	'./meter-core.js',
+	'./meter-node.js',
+	'./meter-processor.js',
 	'./wav-generator.js',
 	'./wav-worker.js',
 	'./vendor/vue.esm-browser.prod.js',

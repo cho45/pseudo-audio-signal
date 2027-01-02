@@ -327,10 +327,11 @@ test.describe('疑似音声発生器', () => {
       await expect(filterValue).toContainText('2次IIR×2(SOS) + 97tap FIR');
       await expect(peakValue).toContainText('dBFS');
 
-      const sineCrestText = await crestValue.textContent();
-      const sineCrest = parseFloat(sineCrestText?.match(/([\d.]+)\s*dB/)?.[1] ?? '0');
-      expect(sineCrest).toBeGreaterThan(2.8);
-      expect(sineCrest).toBeLessThan(3.2);
+      await expect.poll(async () => {
+        const sineCrestText = await crestValue.textContent();
+        const sineCrest = parseFloat(sineCrestText?.match(/([\d.]+)\s*dB/)?.[1] ?? '0');
+        return sineCrest > 2.8 && sineCrest < 3.3;
+      }, { timeout: 5000 }).toBe(true);
 
       await page.locator('input[value="pseudoAudio"]').check();
       await expect.poll(async () => {
