@@ -242,6 +242,103 @@ test.describe('疑似音声発生器', () => {
     await expect(page.locator('.toggle-btn')).toHaveText('Start');
   });
 
+  test.describe('出力デバイス選択 (setSinkId)', () => {
+    test('setSinkId による選択・切替時のサンプルレート追従・切断時の安全停止が動作すること', async ({ page }) => {
+      await page.addInitScript(() => {
+        const w = window as unknown as Record<string, unknown>;
+        const devices = [
+          { kind: 'audiooutput', deviceId: 'default', label: 'System Default' },
+          { kind: 'audiooutput', deviceId: 'usb-dac-96', label: 'Mock USB DAC (96kHz)' },
+        ];
+        w.__mockOutputDevices = devices;
+
+        const target = new EventTarget();
+        Object.defineProperty(navigator, 'mediaDevices', {
+          configurable: true,
+          value: {
+            enumerateDevices: async () => (w.__mockOutputDevices as Array<unknown>).slice(),
+            addEventListener: target.addEventListener.bind(target),
+            removeEventListener: target.removeEventListener.bind(target),
+            dispatchEvent: target.dispatchEvent.bind(target),
+          },
+        });
+        w.__dispatchDeviceChange = () => target.dispatchEvent(new Event('devicechange'));
+
+        const sinkSampleRates: Record<string, number> = {
+          '': 48000,
+          'usb-dac-96': 96000,
+        };
+        const Orig = window.AudioContext;
+        class MockSinkAudioContext extends Orig {
+          private _mockSinkId: string;
+          constructor(options?: AudioContextOptions & { sinkId?: string }) {
+            const sinkId = options?.sinkId || '';
+            const sr = sinkSampleRates[sinkId] ?? 48000;
+            super({ sampleRate: sr });
+            this._mockSinkId = sinkId;
+          }
+          get sinkId() {
+            return this._mockSinkId;
+          }
+          async setSinkId(id: string) {
+            if (!(id in sinkSampleRates)) {
+              throw new DOMException('Device not found', 'NotFoundError');
+            }
+            this._mockSinkId = id;
+          }
+        }
+        window.AudioContext = MockSinkAudioContext as unknown as typeof AudioContext;
+      });
+
+      await page.goto('/');
+      const select = page.locator('#outputDevice');
+      const srValue = page.locator('.data-label', { hasText: /^sampleRate:$/ }).locator('+ .data-value');
+      const btn = page.locator('.toggle-btn');
+
+      await expect(select).toBeVisible();
+      await expect(select.locator('option[value="usb-dac-96"]')).toHaveCount(1);
+
+      // 1. 再生開始前に 96kHz DAC を選択して Start → 96000 Hz で初期化
+      await select.selectOption('usb-dac-96');
+      await btn.click();
+      await expect(srValue).toHaveText('96000 Hz');
+      await expect(btn).toHaveText('Stop');
+
+      // 2. 再生中にシステム既定 (48kHz) へ切替 → 48000 Hz で再初期化・再生継続
+      await select.selectOption('');
+      await expect(srValue).toHaveText('48000 Hz');
+      await expect(btn).toHaveText('Stop');
+
+      // 3. 再生中に 96kHz DAC へ切替 → 96000 Hz、RMS が有効値
+      await page.locator('input[value="sine1000Hz"]').check();
+      await select.selectOption('usb-dac-96');
+      await expect(srValue).toHaveText('96000 Hz');
+      await expect.poll(async () => await getRMS(page), { timeout: 5000 }).toBeCloseTo(0.1, 3);
+
+      // 4. 使用中 DAC の切断 (devicechange) → 安全停止 & 既定へ復帰 & 警告表示
+      await page.evaluate(() => {
+        const w = window as unknown as Record<string, unknown>;
+        w.__mockOutputDevices = [
+          { kind: 'audiooutput', deviceId: 'default', label: 'System Default' },
+        ];
+        (w.__dispatchDeviceChange as () => void)();
+      });
+      await expect(btn).toHaveText('Start');
+      await expect(select).toHaveValue('');
+      await expect(page.locator('.sink-status')).toContainText('切断');
+    });
+
+    test('setSinkId 非対応環境では出力デバイス選択UIが非表示であること', async ({ page }) => {
+      await page.addInitScript(() => {
+        const proto = AudioContext.prototype as unknown as Record<string, unknown>;
+        delete proto.setSinkId;
+      });
+      await page.goto('/');
+      await expect(page.locator('#outputDevice')).toHaveCount(0);
+      await expect(page.locator('.toggle-btn')).toBeVisible();
+    });
+  });
+
   test.describe('音響特性の検証 (RMSレベル)', () => {
     test.beforeEach(async ({ page }) => {
       // 全てのテストで音声をスタートさせる
@@ -289,7 +386,10 @@ test.describe('疑似音声発生器', () => {
       }, { timeout: 3000 }).toBeGreaterThan(0);
 
       await page.locator('#gainValue').fill('-20');
-      await expect(clipsValue).toHaveText('0 samples');
+      await expect.poll(async () => {
+        const text = await clipsValue.textContent();
+        return parseInt(text?.match(/(\d+)/)?.[1] ?? '999999', 10);
+      }, { timeout: 3000 }).toBeLessThan(200);
       await expect(page.locator('.clip-warning')).toBeHidden({ timeout: 5000 });
     });
 

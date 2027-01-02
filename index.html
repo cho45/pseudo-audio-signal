@@ -436,6 +436,31 @@
                 width: 80px;
                 margin-right: 0;
             }
+            .output-device-row {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 0.5rem 0.7rem;
+            }
+            .output-device-row label {
+                margin-right: 0;
+                font-size: 0.92rem;
+            }
+            .output-device-row select {
+                flex: 1 1 200px;
+                min-width: 160px;
+                border: 1px solid #b0bec5;
+                border-radius: 4px;
+                padding: 0.3em 0.5em;
+                font-size: 0.92rem;
+                background: #f9fbfd;
+                color: #222;
+            }
+            .sink-status {
+                margin: 0.5em 0 0 0;
+                font-size: 0.85em;
+                color: #e65100;
+            }
             
             .control-button {
                 text-align: center;
@@ -589,6 +614,19 @@
 						</fieldset>
 					</div>
 					
+					<div v-if="supportsSinkId" class="control-group output-device-group">
+						<div class="output-device-row">
+							<label for="outputDevice">出力デバイス</label>
+							<select id="outputDevice" v-model="selectedSinkId" :disabled="isSwitchingSink">
+								<option value="">システム既定 (Default)</option>
+								<option v-for="dev in outputDevices" :key="dev.deviceId" :value="dev.deviceId">{{ dev.label }}</option>
+							</select>
+							<button type="button" class="secondary-btn sink-refresh-btn" @click="refreshOutputDevices()" :disabled="isSwitchingSink">更新</button>
+							<button v-if="hasUnnamedOutputDevices" type="button" class="secondary-btn sink-label-btn" @click="requestDeviceLabels" :disabled="isSwitchingSink">デバイス名を取得</button>
+						</div>
+						<p v-if="sinkStatus" class="sink-status" role="status">{{ sinkStatus }}</p>
+					</div>
+
 					<p id="wave-description" class="sr-only">出力する音声信号の種類を選択</p>
 					<p id="offset-description" class="sr-only">F3E, F1E, G1E試験時に必要な10dBのオフセットゲインを適用</p>
 				</section>

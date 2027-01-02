@@ -51,7 +51,7 @@ PC (Browser) ──USB── DAC ──Audio Cable── 無線機 (マイク入
 ## セットアップ
 
 1. DACをUSB接続（通常ドライバ不要）
-2. OSのオーディオ出力をDACに設定
+2. OSのオーディオ出力をDACに設定（Chrome 等 `setSinkId()` 対応ブラウザではアプリ画面上の「出力デバイス」からも直接選択可能）
 3. サンプルレート: 48kHz/24bit推奨
 4. ブラウザでアプリを開く（Chrome 67+、Firefox 76+）
 
